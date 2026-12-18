@@ -14,7 +14,7 @@ from app import models, schemas, zona_horaria
 from app.security import obtener_usuario_actual, requerir_roles
 from app.auditoria import registrar as registrar_auditoria
 from app.recibos import generar_boleta_venta
-from app.facturacion_electronica.servicio import declarar_venta
+from app.facturacion_electronica.servicio import declarar_venta, anular_comprobante
 from app.constants import (
     MSG_VENTA_NO_ENCONTRADA, MSG_VENTA_YA_CONFIRMADA,
     MSG_VENTA_NO_PENDIENTE, MSG_PRODUCTO_NO_ENCONTRADO,
@@ -416,6 +416,13 @@ def anular_venta(
     db.refresh(venta)
 
     registrar_auditoria(db, usuario, "ANULAR", "Venta", venta.id_venta, f"total={venta.total}")
+
+    comprobante = db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_venta == venta.id_venta,
+        models.ComprobanteElectronico.tipo_documento == "BOLETA",
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+    if comprobante:
+        anular_comprobante(comprobante, db)
 
     return _venta_con_detalles(db, venta)
 

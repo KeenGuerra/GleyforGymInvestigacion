@@ -29,12 +29,12 @@ function Ventas() {
   const [codigoEscaneado, setCodigoEscaneado] = useState("");
   const [escaneando, setEscaneando] = useState(false);
 
-  // Solo las ventas ya cobradas (CONFIRMADA/ENTREGADA) pueden tener un
-  // comprobante declarado -- ver app/facturacion_electronica/servicio.py.
-  // Un 404 es normal (SUNAT no configurado todavía, o venta aún no
-  // declarada) y no se trata como error.
+  // Solo las ventas ya cobradas (CONFIRMADA/ENTREGADA), o anuladas despues
+  // de haberlo estado, pueden tener un comprobante declarado -- ver
+  // app/facturacion_electronica/servicio.py. Un 404 es normal (SUNAT no
+  // configurado todavía, o venta aún no declarada) y no se trata como error.
   const cargarComprobantes = async (listaVentas) => {
-    const relevantes = listaVentas.filter((v) => v.estado === "CONFIRMADA" || v.estado === "ENTREGADA");
+    const relevantes = listaVentas.filter((v) => ["CONFIRMADA", "ENTREGADA", "ANULADA"].includes(v.estado));
     const resultados = await Promise.all(
       relevantes.map((v) =>
         api.get(`/ventas/${v.id_venta}/comprobante-electronico`)
@@ -245,6 +245,14 @@ function Ventas() {
   // ANULADA, que nunca llegan a declararse).
   const badgeComprobante = (comprobante) => {
     if (!comprobante) return <span className="badge">—</span>;
+    // El registro mas reciente puede ser la Boleta o, si la venta se anulo
+    // despues de tener una Boleta aceptada, la Nota de Credito que la anula
+    // (ver app/facturacion_electronica/servicio.py, anular_comprobante()).
+    if (comprobante.tipo_documento === "NOTA_CREDITO") {
+      if (comprobante.estado === "ACEPTADO") return <span className="badge badge-danger">Anulada (N. Crédito)</span>;
+      if (comprobante.estado === "RECHAZADO") return <span className="badge badge-danger">N. Crédito rechazada</span>;
+      return <span className="badge badge-warning">N. Crédito pendiente</span>;
+    }
     if (comprobante.estado === "ACEPTADO") return <span className="badge badge-success">Aceptado</span>;
     if (comprobante.estado === "RECHAZADO") return <span className="badge badge-danger">Rechazado</span>;
     return <span className="badge badge-warning">Pendiente</span>;

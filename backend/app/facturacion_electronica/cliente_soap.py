@@ -62,8 +62,8 @@ def _transporte_con_pacing() -> Transport:
     return transporte
 
 
-def _empaquetar_zip(xml_firmado: str, ruc: str, id_documento: str) -> tuple[bytes, str]:
-    nombre_xml = f"{ruc}-03-{id_documento}.xml"
+def _empaquetar_zip(xml_firmado: str, ruc: str, tipo_doc: str, id_documento: str) -> tuple[bytes, str]:
+    nombre_xml = f"{ruc}-{tipo_doc}-{id_documento}.xml"
     nombre_zip = nombre_xml.replace(".xml", ".zip")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -92,11 +92,13 @@ def _leer_cdr(respuesta_bytes: bytes) -> RespuestaSunat:
     return RespuestaSunat(aceptado, codigo, mensaje)
 
 
-def enviar_boleta(xml_firmado: str, id_documento: str) -> RespuestaSunat:
-    """Envía la boleta firmada a SUNAT (`sendBill`) y devuelve el resultado
-    ya decodificado del CDR. No lanza en caso de rechazo -- solo si falla
-    la comunicación misma (red, credenciales mal configuradas, etc.)."""
-    zip_bytes, nombre_zip = _empaquetar_zip(xml_firmado, config.SUNAT_RUC, id_documento)
+def _enviar_documento(xml_firmado: str, tipo_doc: str, id_documento: str) -> RespuestaSunat:
+    """Envía cualquier documento firmado a SUNAT por `sendBill` (Boleta
+    tipo 03, Nota de Crédito tipo 07 -- ambas usan la misma operación, solo
+    cambia el tipo de documento en el nombre del archivo). No lanza en caso
+    de rechazo -- solo si falla la comunicación misma (red, credenciales
+    mal configuradas, etc.)."""
+    zip_bytes, nombre_zip = _empaquetar_zip(xml_firmado, config.SUNAT_RUC, tipo_doc, id_documento)
 
     transporte = _transporte_con_pacing()
     wsse = UsernameToken(f"{config.SUNAT_RUC}{config.SUNAT_USUARIO_SOL}", config.SUNAT_CLAVE_SOL)
@@ -104,3 +106,11 @@ def enviar_boleta(xml_firmado: str, id_documento: str) -> RespuestaSunat:
 
     respuesta_bytes = client.service.sendBill(fileName=nombre_zip, contentFile=zip_bytes)
     return _leer_cdr(respuesta_bytes)
+
+
+def enviar_boleta(xml_firmado: str, id_documento: str) -> RespuestaSunat:
+    return _enviar_documento(xml_firmado, "03", id_documento)
+
+
+def enviar_nota_credito(xml_firmado: str, id_documento: str) -> RespuestaSunat:
+    return _enviar_documento(xml_firmado, "07", id_documento)

@@ -31,8 +31,8 @@ from app.database import Base
 import app.models as models
 from app.facturacion_electronica import cliente_soap, numeracion
 from app.facturacion_electronica.firmante import firmar_xml
-from app.facturacion_electronica.servicio import declarar_pago, declarar_venta
-from app.facturacion_electronica.ubl_builder import ItemBoleta, construir_boleta_xml
+from app.facturacion_electronica.servicio import declarar_pago, declarar_venta, anular_comprobante
+from app.facturacion_electronica.ubl_builder import ItemBoleta, construir_boleta_xml, construir_nota_credito_xml
 
 SQLALCHEMY_DATABASE_URL = "sqlite:///./test_facturacion_electronica.db"
 
@@ -261,3 +261,118 @@ def test_leer_cdr_descarta_la_entrada_de_directorio_dummy():
 
     assert respuesta.aceptado is True
     assert respuesta.codigo == "0"
+
+
+def test_construir_nota_credito_xml_referencia_la_boleta_original():
+    xml, id_documento = construir_nota_credito_xml(
+        ruc_emisor="20000000001", razon_social_emisor="GYM DE PRUEBA", serie="BC01", correlativo=1,
+        fecha_emision="2026-12-22", hora_emision="10:00:00", tipo_doc_cliente="1",
+        numero_doc_cliente="12345678", nombre_cliente="JUAN PEREZ",
+        items=[ItemBoleta(descripcion="Membresia mensual", cantidad=1, precio_unitario_con_igv=100.0)],
+        id_documento_referencia="B001-00000002", motivo_codigo="01",
+        motivo_descripcion="Anulación de la operación",
+    )
+
+    assert id_documento == "BC01-00000001"
+    assert "<CreditNote " in xml
+    assert "<cbc:ReferenceID>B001-00000002</cbc:ReferenceID>" in xml
+    assert "<cbc:ResponseCode>01</cbc:ResponseCode>" in xml
+    assert "<cbc:DocumentTypeCode>03</cbc:DocumentTypeCode>" in xml
+    assert "<cac:CreditNoteLine>" in xml
+    assert "CreditedQuantity" in xml
+    # El monto de linea va en positivo -- el signo de "credito" lo da la
+    # raiz CreditNote/DiscrepancyResponse, no un monto negativo.
+    assert "<cbc:PayableAmount currencyID=\"PEN\">100.00</cbc:PayableAmount>" in xml
+
+
+def test_anular_comprobante_sin_sunat_configurado_no_hace_nada(monkeypatch):
+    monkeypatch.setattr("app.config.SUNAT_RUC", "")
+    db = TestingSessionLocal()
+    comprobante = models.ComprobanteElectronico(
+        tipo_operacion="VENTA", id_venta=1, tipo_documento="BOLETA",
+        serie="B001", correlativo=1, estado="ACEPTADO",
+    )
+    db.add(comprobante)
+    db.commit()
+
+    resultado = anular_comprobante(comprobante, db)
+
+    assert resultado is None
+    db.close()
+
+
+def test_anular_comprobante_no_hace_nada_si_la_boleta_no_esta_aceptada(monkeypatch):
+    llave_pem, cert_pem = _generar_certificado_prueba()
+    monkeypatch.setattr("app.config.SUNAT_RUC", "20000000001")
+    monkeypatch.setattr("app.config.SUNAT_CERTIFICADO_PEM", cert_pem.decode("utf-8"))
+    monkeypatch.setattr("app.config.SUNAT_LLAVE_PRIVADA_PEM", llave_pem.decode("utf-8"))
+    db = TestingSessionLocal()
+    comprobante = models.ComprobanteElectronico(
+        tipo_operacion="VENTA", id_venta=1, tipo_documento="BOLETA",
+        serie="B001", correlativo=2, estado="PENDIENTE",
+    )
+    db.add(comprobante)
+    db.commit()
+
+    assert anular_comprobante(comprobante, db) is None
+    db.close()
+
+
+def test_anular_comprobante_no_hace_nada_sobre_una_nota_de_credito(monkeypatch):
+    llave_pem, cert_pem = _generar_certificado_prueba()
+    monkeypatch.setattr("app.config.SUNAT_RUC", "20000000001")
+    monkeypatch.setattr("app.config.SUNAT_CERTIFICADO_PEM", cert_pem.decode("utf-8"))
+    monkeypatch.setattr("app.config.SUNAT_LLAVE_PRIVADA_PEM", llave_pem.decode("utf-8"))
+    db = TestingSessionLocal()
+    nota_credito = models.ComprobanteElectronico(
+        tipo_operacion="VENTA", id_venta=1, tipo_documento="NOTA_CREDITO",
+        serie="BCTEST", correlativo=1, estado="ACEPTADO",
+    )
+    db.add(nota_credito)
+    db.commit()
+
+    assert anular_comprobante(nota_credito, db) is None
+    db.close()
+
+
+def test_anular_comprobante_de_una_boleta_aceptada_emite_nota_de_credito(monkeypatch):
+    llave_pem, cert_pem = _generar_certificado_prueba()
+    monkeypatch.setattr("app.config.SUNAT_RUC", "20000000001")
+    monkeypatch.setattr("app.config.SUNAT_USUARIO_SOL", "MODDATOS")
+    monkeypatch.setattr("app.config.SUNAT_CLAVE_SOL", "MODDATOS")
+    monkeypatch.setattr("app.config.SUNAT_CERTIFICADO_PEM", cert_pem.decode("utf-8"))
+    monkeypatch.setattr("app.config.SUNAT_LLAVE_PRIVADA_PEM", llave_pem.decode("utf-8"))
+
+    db = TestingSessionLocal()
+    cliente, producto = _crear_cliente_y_producto(db)
+    venta = models.Venta(id_cliente=cliente.id_cliente, id_usuario=1, total=100, estado="ANULADA")
+    db.add(venta)
+    db.commit()
+    db.add(models.DetalleVenta(id_venta=venta.id_venta, id_producto=producto.id_producto, cantidad=1, precio_unitario=100, subtotal=100))
+    db.commit()
+    db.refresh(venta)
+
+    boleta = models.ComprobanteElectronico(
+        tipo_operacion="VENTA", id_venta=venta.id_venta, tipo_documento="BOLETA",
+        serie="B001", correlativo=9, estado="ACEPTADO", codigo_respuesta_sunat="0",
+    )
+    db.add(boleta)
+    db.commit()
+    db.refresh(boleta)
+
+    respuesta_mock = cliente_soap.RespuestaSunat(True, "0", "La Nota de Credito ha sido aceptada")
+    with patch("app.facturacion_electronica.servicio.cliente_soap.enviar_nota_credito", return_value=respuesta_mock) as mock_enviar:
+        nota_credito = anular_comprobante(boleta, db)
+
+    mock_enviar.assert_called_once()
+    assert nota_credito.tipo_documento == "NOTA_CREDITO"
+    assert nota_credito.id_comprobante_referencia == boleta.id_comprobante
+    assert nota_credito.id_venta == venta.id_venta
+    assert nota_credito.estado == "ACEPTADO"
+    assert nota_credito.motivo_codigo == "01"
+    assert nota_credito.serie == "BC01"
+    # La Boleta original no cambia de estado -- sigue ACEPTADO, la Nota de
+    # Credito es un documento aparte que la referencia.
+    db.refresh(boleta)
+    assert boleta.estado == "ACEPTADO"
+    db.close()

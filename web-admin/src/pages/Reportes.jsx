@@ -1568,6 +1568,7 @@ function Reportes() {
               <thead>
                 <tr>
                   <th>Comprobante</th>
+                  <th>Tipo</th>
                   <th>Operación</th>
                   <th>Estado</th>
                   <th>Mensaje de SUNAT</th>
@@ -1578,6 +1579,7 @@ function Reportes() {
                 {comprobantesPendientes.map((c) => (
                   <tr key={c.id_comprobante}>
                     <td>{c.serie}-{String(c.correlativo).padStart(8, "0")}</td>
+                    <td>{c.tipo_documento === "NOTA_CREDITO" ? "Nota de Crédito" : "Boleta"}</td>
                     <td>
                       {c.tipo_operacion === "VENTA" ? `Venta #${c.id_venta}` : `Pago #${c.id_pago}`}
                     </td>

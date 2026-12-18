@@ -975,6 +975,10 @@ class ComprobanteElectronicoResponse(BaseModel):
     tipo_operacion: str
     id_venta: Optional[int] = None
     id_pago: Optional[int] = None
+    tipo_documento: str
+    id_comprobante_referencia: Optional[int] = None
+    motivo_codigo: Optional[str] = None
+    motivo_descripcion: Optional[str] = None
     serie: str
     correlativo: int
     estado: str

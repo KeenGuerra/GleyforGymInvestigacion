@@ -12,7 +12,7 @@ from app import models, schemas, zona_horaria
 from app.security import obtener_usuario_actual, requerir_roles, verificar_propiedad_cliente
 from app.auditoria import registrar as registrar_auditoria
 from app.recibos import generar_recibo_pago
-from app.facturacion_electronica.servicio import declarar_pago
+from app.facturacion_electronica.servicio import declarar_pago, anular_comprobante
 from app.constants import (
     MSG_PAGO_NO_ENCONTRADO,
     MSG_CLIENTE_NO_ENCONTRADO,
@@ -266,6 +266,13 @@ def eliminar_pago(
     db.commit()
 
     registrar_auditoria(db, usuario_actual, "ANULAR", "Pago", pago_db.id_pago, f"monto={pago_db.monto}")
+
+    comprobante = db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_pago == pago_db.id_pago,
+        models.ComprobanteElectronico.tipo_documento == "BOLETA",
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+    if comprobante:
+        anular_comprobante(comprobante, db)
 
     return {"mensaje": "Pago anulado correctamente"}
 

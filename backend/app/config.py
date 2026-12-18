@@ -71,7 +71,12 @@ SUNAT_WSDL_BETA = "https://e-beta.sunat.gob.pe/ol-ti-itcpfegem-beta/billService?
 SUNAT_WSDL_PRODUCCION = os.getenv("SUNAT_WSDL_PRODUCCION", "")
 # Certificado y llave privada en PEM (contenido completo, no una ruta --
 # mismo criterio que CLOUDINARY_URL: un solo valor pegado en la
-# configuración del entorno, sin archivos sueltos que sincronizar).
-SUNAT_CERTIFICADO_PEM = os.getenv("SUNAT_CERTIFICADO_PEM", "")
-SUNAT_LLAVE_PRIVADA_PEM = os.getenv("SUNAT_LLAVE_PRIVADA_PEM", "")
+# configuración del entorno, sin archivos sueltos que sincronizar). Se
+# guardan con "\n" literal en vez de saltos de línea reales -- la mayoría
+# de paneles de variables de entorno (incluido Render) son de una sola
+# línea -- y se desescapan aquí antes de usarse, para que sigan siendo PEM
+# válido (con saltos de línea reales) donde los necesita la firma XML.
+SUNAT_CERTIFICADO_PEM = os.getenv("SUNAT_CERTIFICADO_PEM", "").replace("\\n", "\n")
+SUNAT_LLAVE_PRIVADA_PEM = os.getenv("SUNAT_LLAVE_PRIVADA_PEM", "").replace("\\n", "\n")
 SUNAT_SERIE_BOLETA = os.getenv("SUNAT_SERIE_BOLETA", "B001")
+SUNAT_SERIE_NOTA_CREDITO = os.getenv("SUNAT_SERIE_NOTA_CREDITO", "BC01")

@@ -36,11 +36,12 @@ function Pagos() {
 
   const [form, setForm] = useState(formInicial);
 
-  // Solo los pagos PAGADO pueden tener un comprobante declarado (ver
+  // Solo los pagos PAGADO, o anulados despues de haberlo estado, pueden
+  // tener un comprobante declarado (ver
   // app/facturacion_electronica/servicio.py). Un 404 es normal (SUNAT no
   // configurado todavía, o pago aún no declarado) y no se trata como error.
   const cargarComprobantes = async (listaPagos) => {
-    const relevantes = listaPagos.filter((p) => p.estado === "PAGADO");
+    const relevantes = listaPagos.filter((p) => ["PAGADO", "ANULADO"].includes(p.estado));
     const resultados = await Promise.all(
       relevantes.map((p) =>
         api.get(`/pagos/${p.id_pago}/comprobante-electronico`)
@@ -102,6 +103,14 @@ function Pagos() {
   // ANULADO, que nunca llegan a declararse).
   const badgeComprobante = (comprobante) => {
     if (!comprobante) return <span className="badge">—</span>;
+    // El registro mas reciente puede ser la Boleta o, si el pago se anulo
+    // despues de tener una Boleta aceptada, la Nota de Credito que la anula
+    // (ver app/facturacion_electronica/servicio.py, anular_comprobante()).
+    if (comprobante.tipo_documento === "NOTA_CREDITO") {
+      if (comprobante.estado === "ACEPTADO") return <span className="badge badge-danger">Anulado (N. Crédito)</span>;
+      if (comprobante.estado === "RECHAZADO") return <span className="badge badge-danger">N. Crédito rechazada</span>;
+      return <span className="badge badge-warning">N. Crédito pendiente</span>;
+    }
     if (comprobante.estado === "ACEPTADO") return <span className="badge badge-success">Aceptado</span>;
     if (comprobante.estado === "RECHAZADO") return <span className="badge badge-danger">Rechazado</span>;
     return <span className="badge badge-warning">Pendiente</span>;

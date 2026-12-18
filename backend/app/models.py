@@ -689,6 +689,15 @@ class ComprobanteElectronico(Base):
     id_venta = Column(Integer, ForeignKey("ventas.id_venta"), nullable=True)
     id_pago = Column(Integer, ForeignKey("pagos.id_pago"), nullable=True)
 
+    # BOLETA (tipo SUNAT 03) o NOTA_CREDITO (tipo SUNAT 07). Una Nota de
+    # Credito referencia la Boleta que esta corrigiendo/anulando via
+    # id_comprobante_referencia -- ver app/facturacion_electronica/servicio.py,
+    # anular_comprobante().
+    tipo_documento = Column(String(20), nullable=False, default="BOLETA")
+    id_comprobante_referencia = Column(Integer, ForeignKey("comprobantes_electronicos.id_comprobante"), nullable=True)
+    motivo_codigo = Column(String(5), nullable=True)  # catalogo 09 SUNAT (ej. "01" = anulacion de la operacion)
+    motivo_descripcion = Column(String(200), nullable=True)
+
     serie = Column(String(10), nullable=False)
     correlativo = Column(Integer, nullable=False)
 
@@ -704,3 +713,4 @@ class ComprobanteElectronico(Base):
 
     venta = relationship("Venta")
     pago = relationship("Pago")
+    comprobante_referencia = relationship("ComprobanteElectronico", remote_side=[id_comprobante])

@@ -432,6 +432,25 @@ describe("Ventas Page Component", () => {
     });
   });
 
+  it("shows a credit-note-voided status for an anulada sale whose boleta was credited", async () => {
+    api.get.mockImplementation((url) => {
+      if (url === "/ventas/") return Promise.resolve({ data: [{ ...mockVentaPendiente, estado: "ANULADA" }] });
+      if (url === "/productos/disponibles") return Promise.resolve({ data: mockProductosDisponibles });
+      if (url === "/clientes/") return Promise.resolve({ data: mockClientes });
+      if (url === "/ventas/resumen") return Promise.resolve({ data: mockResumen });
+      if (url === "/ventas/1/comprobante-electronico") {
+        return Promise.resolve({ data: { id_comprobante: 2, tipo_documento: "NOTA_CREDITO", estado: "ACEPTADO" } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<Ventas />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Anulada (N. Crédito)")).toBeDefined();
+    });
+  });
+
   it("shows a dash for a sale with no electronic receipt declared yet", async () => {
     mockApiGet([{ ...mockVentaPendiente, estado: "ENTREGADA" }]);
 
