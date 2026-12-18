@@ -28,10 +28,11 @@ PAUSA_ENTRE_REQUESTS_SEGUNDOS = 3
 
 
 class RespuestaSunat:
-    def __init__(self, aceptado: bool, codigo: str | None, mensaje: str | None):
+    def __init__(self, aceptado: bool, codigo: str | None, mensaje: str | None, cdr_zip: bytes | None = None):
         self.aceptado = aceptado
         self.codigo = codigo
         self.mensaje = mensaje
+        self.cdr_zip = cdr_zip
 
 
 def _wsdl_vigente() -> str:
@@ -80,7 +81,7 @@ def _leer_cdr(respuesta_bytes: bytes) -> RespuestaSunat:
             contenido_cdr = zf.read(nombre_cdr).decode("utf-8")
     except Exception:
         logger.exception("No se pudo leer el CDR devuelto por SUNAT")
-        return RespuestaSunat(False, None, "No se pudo leer la respuesta de SUNAT")
+        return RespuestaSunat(False, None, "No se pudo leer la respuesta de SUNAT", cdr_zip=respuesta_bytes)
 
     import re
 
@@ -89,7 +90,7 @@ def _leer_cdr(respuesta_bytes: bytes) -> RespuestaSunat:
     codigo = codigo_match.group(1) if codigo_match else None
     mensaje = descripcion_match.group(1) if descripcion_match else None
     aceptado = codigo == "0"
-    return RespuestaSunat(aceptado, codigo, mensaje)
+    return RespuestaSunat(aceptado, codigo, mensaje, cdr_zip=respuesta_bytes)
 
 
 def _enviar_documento(xml_firmado: str, tipo_doc: str, id_documento: str) -> RespuestaSunat:

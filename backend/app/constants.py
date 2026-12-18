@@ -189,3 +189,12 @@ MSG_SIN_PERMISO_VENTAS = "No tiene permisos para realizar ventas"
 MSG_CONTEO_NO_ENCONTRADO = "Conteo de inventario no encontrado"
 MSG_CONTEO_SIN_PRODUCTOS = "El conteo debe incluir al menos un producto"
 
+# SUNAT exige identificar al comprador (DNI) cuando el total de una Boleta
+# de venta electronica supera este monto, o cuando el cliente lo pide (RS
+# 303-2018/SUNAT, Anexo) -- ver app/routes/ventas.py, crear_venta().
+UMBRAL_DNI_OBLIGATORIO_BOLETA = 700
+MSG_DOCUMENTO_CLIENTE_REQUERIDO = (
+    f"Ventas de mostrador por más de S/{UMBRAL_DNI_OBLIGATORIO_BOLETA} sin cliente registrado "
+    "requieren el DNI del comprador (exigido por SUNAT para la Boleta electrónica)"
+)
+

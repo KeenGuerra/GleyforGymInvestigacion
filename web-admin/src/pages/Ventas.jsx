@@ -24,7 +24,10 @@ function Ventas() {
   const [haySiguiente, setHaySiguiente] = useState(false);
   const [comprobantesPorVenta, setComprobantesPorVenta] = useState({});
 
-  const formInicial = { id_cliente: "", metodo_pago: "EFECTIVO", descuento: 0, observaciones: "" };
+  const formInicial = { id_cliente: "", metodo_pago: "EFECTIVO", descuento: 0, observaciones: "", dni_cliente_ocasional: "" };
+  // SUNAT exige identificar al comprador cuando la Boleta supera este monto
+  // -- mismo umbral que app/constants.py (UMBRAL_DNI_OBLIGATORIO_BOLETA).
+  const UMBRAL_DNI_OBLIGATORIO = 700;
   const [form, setForm] = useState(formInicial);
   const [codigoEscaneado, setCodigoEscaneado] = useState("");
   const [escaneando, setEscaneando] = useState(false);
@@ -131,6 +134,8 @@ function Ventas() {
 
   const limpiar = () => { setForm(formInicial); setDetalle([]); setError(""); setMostrarFormulario(false); };
 
+  const requiereDniOcasional = !form.id_cliente && total > UMBRAL_DNI_OBLIGATORIO;
+
   const validar = () => {
     if (detalle.length === 0) return "Agregue al menos un producto";
     for (const d of detalle) {
@@ -138,6 +143,9 @@ function Ventas() {
       if (Number(d.cantidad) <= 0) return "Cantidad inválida";
       const prod = getProducto(d.id_producto);
       if (prod && Number(d.cantidad) > (prod.stock_actual || 0)) return `Stock insuficiente: ${prod.nombre}`;
+    }
+    if (requiereDniOcasional && !form.dni_cliente_ocasional.trim()) {
+      return `Ventas sin cliente por más de S/${UMBRAL_DNI_OBLIGATORIO} requieren el DNI del comprador (exigido por SUNAT)`;
     }
     return "";
   };
@@ -156,6 +164,8 @@ function Ventas() {
           id_producto: Number(d.id_producto),
           cantidad: Number(d.cantidad),
         })),
+        numero_documento_cliente_ocasional:
+          !form.id_cliente && form.dni_cliente_ocasional.trim() ? form.dni_cliente_ocasional.trim() : null,
       });
       limpiar(); await cargar();
     } catch (err) { setError(err.response?.data?.detail || "Error al registrar venta"); }
@@ -293,6 +303,19 @@ function Ventas() {
                 ))}
               </select>
             </div>
+            {!form.id_cliente && (
+              <div className="form-field">
+                <label>
+                  DNI del cliente{requiereDniOcasional ? " (obligatorio, venta > S/700)" : " (opcional)"}
+                </label>
+                <input
+                  name="dni_cliente_ocasional"
+                  value={form.dni_cliente_ocasional}
+                  onChange={cambiar}
+                  maxLength={15}
+                />
+              </div>
+            )}
             <div className="form-field">
               <label>Método de pago</label>
               {/* Solo los 3 métodos que el gimnasio realmente usa en el

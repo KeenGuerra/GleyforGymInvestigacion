@@ -122,8 +122,72 @@ describe("Ventas Page Component", () => {
         descuento: 0,
         observaciones: null,
         detalles: [{ id_producto: 1, cantidad: 2 }],
+        numero_documento_cliente_ocasional: null,
       });
     });
+  });
+
+  it("requires the occasional client's DNI when a sale without a registered client exceeds S/700", async () => {
+    api.post.mockResolvedValue({ data: {} });
+    const { container } = render(<Ventas />);
+
+    fireEvent.click(screen.getByText("+ Nueva venta"));
+    await waitFor(() => expect(screen.getByText("Confirmar venta")).toBeDefined());
+
+    fireEvent.click(screen.getByText("+ Agregar producto"));
+    const productoSelect = container.querySelectorAll(".form-grid select")[2];
+    fireEvent.change(productoSelect, { target: { value: "1" } });
+    const cantidadInput = container.querySelector('input[type="number"][min="1"]');
+    fireEvent.change(cantidadInput, { target: { value: "8" } }); // 8 x S/90 = S/720 > S/700
+
+    fireEvent.click(screen.getByText("Confirmar venta"));
+
+    await waitFor(() => {
+      expect(screen.getByText(/requieren el DNI del comprador/)).toBeDefined();
+    });
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("submits the occasional client's DNI for a sale above S/700 without a registered client", async () => {
+    api.post.mockResolvedValue({ data: {} });
+    const { container } = render(<Ventas />);
+
+    fireEvent.click(screen.getByText("+ Nueva venta"));
+    await waitFor(() => expect(screen.getByText("Confirmar venta")).toBeDefined());
+
+    fireEvent.click(screen.getByText("+ Agregar producto"));
+    const productoSelect = container.querySelectorAll(".form-grid select")[2];
+    fireEvent.change(productoSelect, { target: { value: "1" } });
+    const cantidadInput = container.querySelector('input[type="number"][min="1"]');
+    fireEvent.change(cantidadInput, { target: { value: "8" } });
+
+    const dniInput = container.querySelector('input[name="dni_cliente_ocasional"]');
+    fireEvent.change(dniInput, { target: { value: "12345678" } });
+
+    fireEvent.click(screen.getByText("Confirmar venta"));
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith("/ventas/", {
+        id_cliente: null,
+        metodo_pago: "EFECTIVO",
+        descuento: 0,
+        observaciones: null,
+        detalles: [{ id_producto: 1, cantidad: 8 }],
+        numero_documento_cliente_ocasional: "12345678",
+      });
+    });
+  });
+
+  it("does not show the occasional client's DNI field once a registered client is selected", async () => {
+    render(<Ventas />);
+
+    fireEvent.click(screen.getByText("+ Nueva venta"));
+    await waitFor(() => expect(screen.getByText("Confirmar venta")).toBeDefined());
+
+    const clienteSelect = screen.getByDisplayValue("Sin cliente");
+    fireEvent.change(clienteSelect, { target: { value: "1" } });
+
+    expect(document.querySelector('input[name="dni_cliente_ocasional"]')).toBeNull();
   });
 
   it("adds a product to the detail by scanning its barcode", async () => {
@@ -151,6 +215,7 @@ describe("Ventas Page Component", () => {
         descuento: 0,
         observaciones: null,
         detalles: [{ id_producto: 1, cantidad: 1 }],
+        numero_documento_cliente_ocasional: null,
       });
     });
   });

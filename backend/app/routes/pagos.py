@@ -300,7 +300,13 @@ def descargar_recibo_pago(
     if not cliente:
         raise HTTPException(status_code=404, detail=MSG_CLIENTE_NO_ENCONTRADO)
 
-    pdf_bytes = generar_recibo_pago(pago_db, cliente)
+    comprobante = db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_pago == pago_db.id_pago,
+        models.ComprobanteElectronico.tipo_documento == "BOLETA",
+        models.ComprobanteElectronico.estado == "ACEPTADO",
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+
+    pdf_bytes = generar_recibo_pago(pago_db, cliente, comprobante)
 
     return Response(
         content=pdf_bytes,

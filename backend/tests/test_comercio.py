@@ -353,6 +353,84 @@ def test_venta_directa_descuenta_stock_inmediatamente():
     assert stock_tras_venta == 6  # 10 comprados - 4 vendidos
 
 
+# ── CP-071: DNI obligatorio en venta de mostrador sin cliente > S/700 ────────
+def test_crear_venta_sin_cliente_por_encima_del_umbral_sin_dni_es_rechazada():
+    """SUNAT exige identificar al comprador (DNI) cuando una Boleta supera
+    S/700 -- una venta de mostrador sin Cliente registrado y sin el DNI
+    ocasional no puede declararse correctamente, así que se rechaza antes de
+    crearla (ver app/constants.py, UMBRAL_DNI_OBLIGATORIO_BOLETA)."""
+    populate_comercio()
+    headers = get_auth_headers()
+
+    id_producto = crear_producto_con_categoria(headers, precio_venta=800.0)
+    id_proveedor = crear_proveedor(headers)
+    id_compra = client.post(
+        "/compras/",
+        json={"id_proveedor": id_proveedor, "detalles": [{"id_producto": id_producto, "cantidad": 2, "precio_unitario": 500.0}]},
+        headers=headers,
+    ).json()["id_compra"]
+    client.post(f"/compras/{id_compra}/confirmar", headers=headers)
+
+    res_venta = client.post(
+        "/ventas/",
+        json={"metodo_pago": "EFECTIVO", "detalles": [{"id_producto": id_producto, "cantidad": 1}]},
+        headers=headers,
+    )
+    assert res_venta.status_code == 422, res_venta.text
+
+
+def test_crear_venta_sin_cliente_por_encima_del_umbral_con_dni_se_acepta():
+    populate_comercio()
+    headers = get_auth_headers()
+
+    id_producto = crear_producto_con_categoria(headers, precio_venta=800.0)
+    id_proveedor = crear_proveedor(headers)
+    id_compra = client.post(
+        "/compras/",
+        json={"id_proveedor": id_proveedor, "detalles": [{"id_producto": id_producto, "cantidad": 2, "precio_unitario": 500.0}]},
+        headers=headers,
+    ).json()["id_compra"]
+    client.post(f"/compras/{id_compra}/confirmar", headers=headers)
+
+    res_venta = client.post(
+        "/ventas/",
+        json={
+            "metodo_pago": "EFECTIVO",
+            "detalles": [{"id_producto": id_producto, "cantidad": 1}],
+            "numero_documento_cliente_ocasional": "12345678",
+        },
+        headers=headers,
+    )
+    assert res_venta.status_code == 200, res_venta.text
+
+    db = TestingSessionLocal()
+    venta_db = db.query(models.Venta).filter(models.Venta.id_venta == res_venta.json()["id_venta"]).first()
+    assert venta_db.tipo_documento_cliente_ocasional == "1"
+    assert venta_db.numero_documento_cliente_ocasional == "12345678"
+    db.close()
+
+
+def test_crear_venta_sin_cliente_por_debajo_del_umbral_no_exige_dni():
+    populate_comercio()
+    headers = get_auth_headers()
+
+    id_producto = crear_producto_con_categoria(headers, precio_venta=50.0)
+    id_proveedor = crear_proveedor(headers)
+    id_compra = client.post(
+        "/compras/",
+        json={"id_proveedor": id_proveedor, "detalles": [{"id_producto": id_producto, "cantidad": 4, "precio_unitario": 30.0}]},
+        headers=headers,
+    ).json()["id_compra"]
+    client.post(f"/compras/{id_compra}/confirmar", headers=headers)
+
+    res_venta = client.post(
+        "/ventas/",
+        json={"metodo_pago": "EFECTIVO", "detalles": [{"id_producto": id_producto, "cantidad": 1}]},
+        headers=headers,
+    )
+    assert res_venta.status_code == 200, res_venta.text
+
+
 # ── Marcar como entregada una venta de la Tienda online ──────────────────────
 def test_entregar_venta_marca_como_entregada_solo_desde_confirmada():
     """POST /ventas/{id}/entregar es para cuando el cliente pasa físicamente

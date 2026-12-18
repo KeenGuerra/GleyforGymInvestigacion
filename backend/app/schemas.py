@@ -938,6 +938,11 @@ class VentaCreate(BaseModel):
     descuento: float = 0
     observaciones: Optional[str] = None
     detalles: List[DetalleVentaCreate]
+    # Documento del comprador ocasional (sin id_cliente) -- SUNAT exige
+    # identificarlo cuando el total de la venta supera S/700 (ver
+    # app/routes/ventas.py, crear_venta()).
+    tipo_documento_cliente_ocasional: Optional[str] = None
+    numero_documento_cliente_ocasional: Optional[str] = None
 
 
 class VentaSolicitarCreate(BaseModel):

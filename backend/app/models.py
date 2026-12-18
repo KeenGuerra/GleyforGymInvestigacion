@@ -1,6 +1,6 @@
 from .database import Base
 # pyrefly: ignore [missing-import]
-from sqlalchemy import Column, Integer, String, Float, Date, DateTime, ForeignKey, Boolean, Time, Text, Index, text
+from sqlalchemy import Column, Integer, String, Float, Date, DateTime, ForeignKey, Boolean, Time, Text, Index, text, LargeBinary
 # pyrefly: ignore [missing-import]
 from sqlalchemy.orm import relationship
 from . import zona_horaria
@@ -519,6 +519,13 @@ class Venta(Base):
     estado = Column(String(20), default="PENDIENTE")  # PENDIENTE, CONFIRMADA, ENTREGADA, ANULADA
     observaciones = Column(Text, nullable=True)
     id_transaccion_externa = Column(String(100), nullable=True)  # vestigio de la pasarela de pago eliminada; ninguna ruta lo asigna hoy
+
+    # Documento del comprador ocasional (sin Cliente registrado) para la
+    # Boleta electronica -- SUNAT exige identificarlo cuando el total supera
+    # S/700 (ver app/facturacion_electronica/servicio.py, _declarar()). No
+    # aplica si la venta ya tiene id_cliente: ahi se usa Cliente.dni.
+    tipo_documento_cliente_ocasional = Column(String(10), nullable=True)  # "1" = DNI, catalogo 06 SUNAT
+    numero_documento_cliente_ocasional = Column(String(20), nullable=True)
     created_at = Column(DateTime, default=zona_horaria.ahora)
     updated_at = Column(DateTime, default=zona_horaria.ahora, onupdate=zona_horaria.ahora)
 
@@ -707,6 +714,13 @@ class ComprobanteElectronico(Base):
     estado = Column(String(20), default="PENDIENTE")  # PENDIENTE, ACEPTADO, RECHAZADO, ANULADO
     codigo_respuesta_sunat = Column(String(10), nullable=True)
     mensaje_sunat = Column(Text, nullable=True)
+
+    # Respaldo de lo enviado/recibido con SUNAT -- se debe conservar como
+    # prueba de la operacion. xml_firmado es el XML tal cual se envio;
+    # cdr_zip es el .zip de respuesta tal cual lo devolvio SUNAT (el CDR
+    # esta adentro, comprimido).
+    xml_firmado = Column(Text, nullable=True)
+    cdr_zip = Column(LargeBinary, nullable=True)
 
     fecha_emision = Column(DateTime, default=zona_horaria.ahora)
     fecha_envio = Column(DateTime, nullable=True)

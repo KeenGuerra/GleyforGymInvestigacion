@@ -29,7 +29,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 import app.models as models
-from app.facturacion_electronica import cliente_soap, numeracion
+from app.facturacion_electronica import cliente_soap, numeracion, qr
 from app.facturacion_electronica.firmante import firmar_xml
 from app.facturacion_electronica.servicio import declarar_pago, declarar_venta, anular_comprobante
 from app.facturacion_electronica.ubl_builder import ItemBoleta, construir_boleta_xml, construir_nota_credito_xml
@@ -178,7 +178,7 @@ def test_declarar_venta_con_sunat_aceptada_guarda_comprobante(monkeypatch):
     db.commit()
     db.refresh(venta)
 
-    respuesta_mock = cliente_soap.RespuestaSunat(True, "0", "La Boleta ha sido aceptada")
+    respuesta_mock = cliente_soap.RespuestaSunat(True, "0", "La Boleta ha sido aceptada", cdr_zip=b"zip-cdr-de-prueba")
     with patch("app.facturacion_electronica.servicio.cliente_soap.enviar_boleta", return_value=respuesta_mock) as mock_enviar:
         comprobante = declarar_venta(venta, db)
 
@@ -189,6 +189,8 @@ def test_declarar_venta_con_sunat_aceptada_guarda_comprobante(monkeypatch):
     assert comprobante.id_venta == venta.id_venta
     assert comprobante.serie == "B001"
     assert comprobante.correlativo >= 1
+    assert "<Invoice " in comprobante.xml_firmado
+    assert comprobante.cdr_zip == b"zip-cdr-de-prueba"
     db.close()
 
 
@@ -261,6 +263,7 @@ def test_leer_cdr_descarta_la_entrada_de_directorio_dummy():
 
     assert respuesta.aceptado is True
     assert respuesta.codigo == "0"
+    assert respuesta.cdr_zip == buffer.getvalue()
 
 
 def test_construir_nota_credito_xml_referencia_la_boleta_original():
@@ -360,7 +363,7 @@ def test_anular_comprobante_de_una_boleta_aceptada_emite_nota_de_credito(monkeyp
     db.commit()
     db.refresh(boleta)
 
-    respuesta_mock = cliente_soap.RespuestaSunat(True, "0", "La Nota de Credito ha sido aceptada")
+    respuesta_mock = cliente_soap.RespuestaSunat(True, "0", "La Nota de Credito ha sido aceptada", cdr_zip=b"zip-cdr-nc-de-prueba")
     with patch("app.facturacion_electronica.servicio.cliente_soap.enviar_nota_credito", return_value=respuesta_mock) as mock_enviar:
         nota_credito = anular_comprobante(boleta, db)
 
@@ -371,8 +374,58 @@ def test_anular_comprobante_de_una_boleta_aceptada_emite_nota_de_credito(monkeyp
     assert nota_credito.estado == "ACEPTADO"
     assert nota_credito.motivo_codigo == "01"
     assert nota_credito.serie == "BC01"
+    assert "<CreditNote " in nota_credito.xml_firmado
+    assert nota_credito.cdr_zip == b"zip-cdr-nc-de-prueba"
+    # La Boleta original no guarda XML/CDR propio de la nota de credito.
+    assert boleta.xml_firmado is None or "<CreditNote " not in boleta.xml_firmado
     # La Boleta original no cambia de estado -- sigue ACEPTADO, la Nota de
     # Credito es un documento aparte que la referencia.
     db.refresh(boleta)
     assert boleta.estado == "ACEPTADO"
     db.close()
+
+
+def test_construir_contenido_qr_respeta_el_orden_oficial_de_campos():
+    """Orden y separador confirmados contra la fuente oficial (RS 114-2019,
+    Anexo XIII num. 5.1.3): RUC | TIPO | SERIE | NUMERO | IGV | TOTAL |
+    FECHA | TIPO_DOC_ADQUIRENTE | NUM_DOC_ADQUIRENTE | VALOR_RESUMEN."""
+    contenido = qr.construir_contenido_qr(
+        ruc_emisor="20610357629", tipo_documento="03", serie="B001", correlativo=2,
+        igv=15.25, total=100.0, fecha_emision="2026-12-18",
+        tipo_doc_cliente="1", numero_doc_cliente="12345678", valor_resumen="abc123==",
+    )
+    assert contenido == "20610357629|03|B001|00000002|15.25|100.00|2026-12-18|1|12345678|abc123=="
+
+
+def test_construir_contenido_qr_sin_cliente_deja_los_campos_vacios():
+    contenido = qr.construir_contenido_qr(
+        ruc_emisor="20610357629", tipo_documento="03", serie="B001", correlativo=1,
+        igv=0.0, total=0.0, fecha_emision="2026-12-18",
+        tipo_doc_cliente=None, numero_doc_cliente=None, valor_resumen="",
+    )
+    assert contenido == "20610357629|03|B001|00000001|0.00|0.00|2026-12-18|||"
+
+
+def test_extraer_valor_resumen_lee_el_digest_value_del_xml_firmado():
+    llave_pem, cert_pem = _generar_certificado_prueba()
+    xml_sin_firmar, _ = construir_boleta_xml(
+        ruc_emisor="20610357629", razon_social_emisor="GLEYFORGYM", serie="B001", correlativo=1,
+        fecha_emision="2026-12-18", hora_emision="12:00:00", tipo_doc_cliente=None,
+        numero_doc_cliente=None, nombre_cliente="CLIENTE VARIOS",
+        items=[ItemBoleta(descripcion="Producto", cantidad=1, precio_unitario_con_igv=100.0)],
+    )
+    xml_firmado = firmar_xml(xml_sin_firmar, llave_pem, cert_pem)
+
+    valor_resumen = qr.extraer_valor_resumen(xml_firmado)
+
+    assert valor_resumen != ""
+    assert f"<ds:DigestValue>{valor_resumen}</ds:DigestValue>" in xml_firmado
+
+
+def test_extraer_valor_resumen_sin_firma_devuelve_vacio():
+    assert qr.extraer_valor_resumen("<Invoice>sin firma</Invoice>") == ""
+
+
+def test_generar_imagen_qr_png_devuelve_un_png_valido():
+    datos = qr.generar_imagen_qr_png("20610357629|03|B001|00000001|0.00|0.00|2026-12-18|||")
+    assert datos[:8] == b"\x89PNG\r\n\x1a\n"

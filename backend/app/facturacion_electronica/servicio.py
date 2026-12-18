@@ -28,8 +28,9 @@ def _declarar(
     tipo_operacion: str,
     id_venta: int | None,
     id_pago: int | None,
-    cliente: models.Cliente | None,
-    nombre_cliente_generico: str,
+    tipo_doc_cliente: str | None,
+    numero_doc_cliente: str | None,
+    nombre_cliente: str,
     items: list[ItemBoleta],
 ) -> models.ComprobanteElectronico | None:
     if not _sunat_configurado():
@@ -43,10 +44,6 @@ def _declarar(
 
     serie = config.SUNAT_SERIE_BOLETA
     correlativo = numeracion.siguiente_correlativo(db, serie)
-
-    tipo_doc_cliente = "1" if cliente else None  # "1" = DNI, catálogo 06 SUNAT
-    numero_doc_cliente = cliente.dni if cliente else None
-    nombre_cliente = f"{cliente.nombres} {cliente.apellidos}" if cliente else nombre_cliente_generico
 
     ahora = zona_horaria.ahora()
     xml_sin_firmar, id_documento = construir_boleta_xml(
@@ -87,6 +84,8 @@ def _declarar(
         comprobante.codigo_respuesta_sunat = respuesta.codigo
         comprobante.mensaje_sunat = respuesta.mensaje
         comprobante.fecha_envio = zona_horaria.ahora()
+        comprobante.xml_firmado = xml_firmado
+        comprobante.cdr_zip = respuesta.cdr_zip
     except Exception:
         logger.exception(
             "Fallo declarando el comprobante electrónico %s-%s (%s id=%s)",
@@ -119,25 +118,40 @@ def _items_de_pago(pago: models.Pago) -> list[ItemBoleta]:
 
 
 def declarar_venta(venta: models.Venta, db: Session) -> models.ComprobanteElectronico | None:
+    if venta.cliente:
+        tipo_doc_cliente = "1"  # DNI, catálogo 06 SUNAT
+        numero_doc_cliente = venta.cliente.dni
+        nombre_cliente = f"{venta.cliente.nombres} {venta.cliente.apellidos}"
+    else:
+        # Venta de mostrador sin Cliente registrado -- el DNI ocasional (ver
+        # app/routes/ventas.py, crear_venta()) es la única identificación
+        # posible, y SUNAT la exige por encima de cierto monto.
+        tipo_doc_cliente = venta.tipo_documento_cliente_ocasional
+        numero_doc_cliente = venta.numero_documento_cliente_ocasional
+        nombre_cliente = "CLIENTE VARIOS"
+
     return _declarar(
         db,
         tipo_operacion="VENTA",
         id_venta=venta.id_venta,
         id_pago=None,
-        cliente=venta.cliente,
-        nombre_cliente_generico="CLIENTE VARIOS",
+        tipo_doc_cliente=tipo_doc_cliente,
+        numero_doc_cliente=numero_doc_cliente,
+        nombre_cliente=nombre_cliente,
         items=_items_de_venta(venta),
     )
 
 
 def declarar_pago(pago: models.Pago, db: Session) -> models.ComprobanteElectronico | None:
+    cliente = pago.cliente
     return _declarar(
         db,
         tipo_operacion="PAGO",
         id_venta=None,
         id_pago=pago.id_pago,
-        cliente=pago.cliente,
-        nombre_cliente_generico="CLIENTE VARIOS",
+        tipo_doc_cliente="1" if cliente else None,
+        numero_doc_cliente=cliente.dni if cliente else None,
+        nombre_cliente=f"{cliente.nombres} {cliente.apellidos}" if cliente else "CLIENTE VARIOS",
         items=_items_de_pago(pago),
     )
 
@@ -175,8 +189,11 @@ def anular_comprobante(
     correlativo = numeracion.siguiente_correlativo(db, serie)
     id_documento_referencia = f"{comprobante.serie}-{comprobante.correlativo:08d}"
 
-    tipo_doc_cliente = "1" if cliente else None
-    numero_doc_cliente = cliente.dni if cliente else None
+    # Se reutiliza la identificación ya declarada en la Boleta original (en
+    # vez de volver a derivarla del Cliente) -- cubre también el caso de un
+    # comprador ocasional de mostrador, cuyo DNI no vive en ningún Cliente.
+    tipo_doc_cliente = comprobante.tipo_documento_cliente
+    numero_doc_cliente = comprobante.numero_documento_cliente
     nombre_cliente = f"{cliente.nombres} {cliente.apellidos}" if cliente else "CLIENTE VARIOS"
 
     ahora = zona_horaria.ahora()
@@ -225,6 +242,8 @@ def anular_comprobante(
         nota_credito.codigo_respuesta_sunat = respuesta.codigo
         nota_credito.mensaje_sunat = respuesta.mensaje
         nota_credito.fecha_envio = zona_horaria.ahora()
+        nota_credito.xml_firmado = xml_firmado
+        nota_credito.cdr_zip = respuesta.cdr_zip
     except Exception:
         logger.exception(
             "Fallo declarando la Nota de Crédito %s-%s para el comprobante id=%s",

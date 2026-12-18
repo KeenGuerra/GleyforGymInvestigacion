@@ -169,6 +169,68 @@ def test_generar_recibo_pago_usa_el_ancho_de_ticket_80mm():
     assert abs(ancho - ANCHO_TICKET) < 0.01
 
 
+def _comprobante_de_prueba(estado="ACEPTADO", tipo_documento="BOLETA"):
+    import datetime
+    return SimpleNamespace(
+        tipo_documento=tipo_documento, estado=estado, serie="B001", correlativo=2,
+        fecha_emision=datetime.datetime(2026, 12, 18), tipo_documento_cliente="1",
+        numero_documento_cliente="12345678", xml_firmado="<x><ds:DigestValue>abc123==</ds:DigestValue></x>",
+    )
+
+
+def test_generar_boleta_venta_sin_comprobante_no_trae_qr_y_es_igual_que_antes():
+    """Regresión: pasar comprobante=None (o no pasarlo) debe dar exactamente
+    el mismo PDF interno de siempre -- nunca mostrar un documento a medias."""
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    venta = _venta_de_prueba(1)
+
+    # Se compara el /MediaBox (no los bytes crudos) porque reportlab mete un
+    # /CreationDate distinto en cada render, aunque el contenido sea igual.
+    medidas_sin_argumento = _media_box(generar_boleta_venta(venta, cliente))
+    medidas_con_none_explicito = _media_box(generar_boleta_venta(venta, cliente, None))
+
+    assert medidas_sin_argumento == medidas_con_none_explicito
+
+
+def test_generar_boleta_venta_con_comprobante_aceptado_agrega_el_qr():
+    """El PDF crece (el QR ocupa espacio) cuando hay un ComprobanteElectronico
+    tipo BOLETA ya ACEPTADO -- es la señal indirecta de que se agregó la
+    representación impresa real (no hay parser de PDF en el proyecto para
+    buscar el texto exacto, ver cabecera de este archivo)."""
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    venta = _venta_de_prueba(1)
+
+    _ancho, alto_sin_qr = _media_box(generar_boleta_venta(venta, cliente))
+    _ancho, alto_con_qr = _media_box(generar_boleta_venta(venta, cliente, _comprobante_de_prueba()))
+
+    assert alto_con_qr > alto_sin_qr
+
+
+def test_generar_boleta_venta_con_comprobante_pendiente_no_agrega_el_qr():
+    """Un comprobante que todavía no fue ACEPTADO por SUNAT no habilita la
+    representación impresa real -- se queda como comprobante interno."""
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    venta = _venta_de_prueba(1)
+
+    medidas_sin_comprobante = _media_box(generar_boleta_venta(venta, cliente))
+    medidas_con_pendiente = _media_box(generar_boleta_venta(venta, cliente, _comprobante_de_prueba(estado="PENDIENTE")))
+
+    assert medidas_sin_comprobante == medidas_con_pendiente
+
+
+def test_generar_recibo_pago_con_comprobante_aceptado_agrega_el_qr():
+    pago = SimpleNamespace(
+        id_pago=1, fecha_pago="2026-11-12", metodo_pago="YAPE", monto=100.0,
+        estado="PAGADO", observacion=None, cliente_membresia=None,
+    )
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+
+    _ancho, alto_sin_qr = _media_box(generar_recibo_pago(pago, cliente))
+    _ancho, alto_con_qr = _media_box(generar_recibo_pago(pago, cliente, _comprobante_de_prueba()))
+
+    assert alto_con_qr > alto_sin_qr
+
+
 def test_generar_boleta_venta_el_alto_crece_con_mas_productos():
     """Un ticket es un rollo continuo, no una hoja de tamaño fijo -- el alto
     debe ajustarse al contenido en vez de quedar con espacio en blanco o

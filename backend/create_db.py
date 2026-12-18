@@ -111,6 +111,15 @@ def initialize_tables():
         # Imagen opcional por aviso (ver Aviso.imagen_url en models.py).
         ("avisos", "imagen_url", "TEXT"),
         ("avisos", "cloudinary_public_id", "VARCHAR(255)"),
+        # Respaldo del XML firmado y el CDR de SUNAT (ver
+        # ComprobanteElectronico en models.py) -- se deben conservar como
+        # prueba de la operacion.
+        ("comprobantes_electronicos", "xml_firmado", "TEXT"),
+        ("comprobantes_electronicos", "cdr_zip", "BYTEA"),
+        # Documento del comprador ocasional para la Boleta electronica (ver
+        # Venta.tipo_documento_cliente_ocasional en models.py).
+        ("ventas", "tipo_documento_cliente_ocasional", "VARCHAR(10)"),
+        ("ventas", "numero_documento_cliente_ocasional", "VARCHAR(20)"),
     ]
     existing_tables = inspector.get_table_names()
     for table, column, col_type in migrations:

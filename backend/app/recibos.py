@@ -17,6 +17,7 @@ from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 
 from app import config
+from app.facturacion_electronica import qr as qr_boleta
 
 logger = logging.getLogger("gleyforgym")
 
@@ -50,6 +51,14 @@ ANCHO_UTIL_TICKET = ANCHO_TICKET - 2 * MARGEN_TICKET
 # interno, con toda la información de una venta real (RUC, IGV, etc.) pero
 # sin la serie/correlativo ni el QR que solo un emisor autorizado puede dar.
 AVISO_LEGAL = "Comprobante de pago interno -- no es boleta ni factura electrónica (SUNAT)."
+
+# Leyenda exigida en la representación impresa de un documento que SÍ es una
+# Boleta de venta electrónica real y ya fue aceptada por SUNAT (RS 114-2019,
+# Anexo II: debe sustituirse el código de tipo de documento por esta
+# denominación). Solo se usa cuando hay un ComprobanteElectronico ACEPTADO
+# -- ver _agregar_pie_ticket().
+LEYENDA_BOLETA_ELECTRONICA = "Representación impresa de la BOLETA DE VENTA ELECTRÓNICA"
+LADO_QR = 2.8 * cm
 
 
 def _desglose_igv(total_con_igv: float) -> tuple[float, float]:
@@ -108,15 +117,31 @@ class _TicketBuilder:
     def espacio(self, alto: float = 0.2 * cm) -> None:
         self._bloques.append((None, None, alto, None))
 
+    def imagen_centrada(self, datos_png: bytes, lado: float) -> None:
+        # Reutiliza la forma de tupla existente con un marcador de fuente
+        # dedicado ("__IMG__") en vez de agregar una variante nueva de
+        # bloque -- `centrado` pasa a cargar el lado de la imagen en este caso.
+        self._bloques.append((datos_png, "__IMG__", lado, lado))
+
     def alto_contenido(self) -> float:
         total = 0.0
-        for texto, _fuente, tamano_o_alto, _centrado in self._bloques:
-            total += tamano_o_alto if texto is None else self.INTERLINEADO
+        for texto, fuente, tamano_o_alto, _centrado in self._bloques:
+            if fuente == "__IMG__":
+                total += tamano_o_alto
+            else:
+                total += tamano_o_alto if texto is None else self.INTERLINEADO
         return total
 
     def renderizar(self, c: canvas.Canvas, ancho: float, y_inicio: float) -> None:
         y = y_inicio
         for texto, fuente, tamano_o_alto, centrado in self._bloques:
+            if fuente == "__IMG__":
+                lado = tamano_o_alto
+                y -= lado
+                c.drawImage(
+                    ImageReader(io.BytesIO(texto)), (ancho - lado) / 2, y, width=lado, height=lado, mask="auto"
+                )
+                continue
             if texto is None:
                 y -= tamano_o_alto
                 continue
@@ -128,22 +153,56 @@ class _TicketBuilder:
             y -= self.INTERLINEADO
 
 
-def _agregar_encabezado_ticket(builder: _TicketBuilder, subtitulo: str) -> None:
+def _agregar_encabezado_ticket(builder: _TicketBuilder, subtitulo: str, titulo: str = "COMPROBANTE DE PAGO") -> None:
     """Membrete compartido por todo comprobante de pago: nombre comercial,
-    razón social y RUC (igual que cualquier comprobante real), y el título
-    "COMPROBANTE DE PAGO" -- nunca "boleta" ni "factura", ver AVISO_LEGAL."""
+    razón social y RUC (igual que cualquier comprobante real). El título es
+    "COMPROBANTE DE PAGO" salvo que ya exista una Boleta electrónica
+    ACEPTADA detrás (ver generar_boleta_venta/generar_recibo_pago) -- nunca
+    llamarlo "boleta" si SUNAT no la aceptó, ver AVISO_LEGAL."""
     builder.centrado("GLEYFORGYM", fuente="Helvetica-Bold", tamano=13)
     builder.centrado(config.RAZON_SOCIAL, tamano=7)
     builder.centrado(f"RUC: {config.RUC_EMPRESA}", tamano=7)
     builder.espacio(0.15 * cm)
-    builder.centrado("COMPROBANTE DE PAGO", fuente="Helvetica-Bold", tamano=9)
+    builder.centrado(titulo, fuente="Helvetica-Bold", tamano=9)
     builder.centrado(subtitulo, tamano=8)
     builder.espacio(0.25 * cm)
 
 
-def _agregar_pie_ticket(builder: _TicketBuilder) -> None:
+def _agregar_pie_ticket(builder: _TicketBuilder, contenido_qr: str | None = None) -> None:
+    """Sin `contenido_qr`: pie del comprobante interno (aviso legal). Con
+    `contenido_qr`: pie de una Boleta electrónica real ya aceptada -- el QR
+    exigido por SUNAT (RS 114-2019, Anexo XIII num. 5.1.3/5.1.4) en vez del
+    aviso legal, que ya no aplica."""
     builder.espacio(0.25 * cm)
-    builder.centrado(AVISO_LEGAL, fuente="Helvetica-Oblique", tamano=6)
+    if contenido_qr is None:
+        builder.centrado(AVISO_LEGAL, fuente="Helvetica-Oblique", tamano=6)
+        return
+    datos_png = qr_boleta.generar_imagen_qr_png(contenido_qr)
+    builder.imagen_centrada(datos_png, LADO_QR)
+    builder.espacio(0.1 * cm)
+    builder.centrado(LEYENDA_BOLETA_ELECTRONICA, fuente="Helvetica-Oblique", tamano=6)
+
+
+def _contenido_qr_si_aceptado(comprobante, igv: float, total: float) -> str | None:
+    """`comprobante` es el ComprobanteElectronico tipo BOLETA ya cargado por
+    la ruta (ver app/routes/ventas.py y app/routes/pagos.py) -- None si la
+    venta/pago no tiene ninguno o no fue ACEPTADO por SUNAT, en cuyo caso el
+    PDF se queda exactamente como el comprobante interno de siempre."""
+    if comprobante is None or comprobante.tipo_documento != "BOLETA" or comprobante.estado != "ACEPTADO":
+        return None
+    valor_resumen = qr_boleta.extraer_valor_resumen(comprobante.xml_firmado) if comprobante.xml_firmado else ""
+    return qr_boleta.construir_contenido_qr(
+        ruc_emisor=config.SUNAT_RUC,
+        tipo_documento="03",
+        serie=comprobante.serie,
+        correlativo=comprobante.correlativo,
+        igv=igv,
+        total=total,
+        fecha_emision=comprobante.fecha_emision.strftime("%Y-%m-%d"),
+        tipo_doc_cliente=comprobante.tipo_documento_cliente,
+        numero_doc_cliente=comprobante.numero_documento_cliente,
+        valor_resumen=valor_resumen,
+    )
 
 
 def _renderizar_ticket(builder: _TicketBuilder) -> bytes:
@@ -159,13 +218,22 @@ def _renderizar_ticket(builder: _TicketBuilder) -> bytes:
     return buffer.read()
 
 
-def generar_recibo_pago(pago, cliente) -> bytes:
+def generar_recibo_pago(pago, cliente, comprobante=None) -> bytes:
     """Comprobante de pago en PDF (formato ticket 80mm) para el pago de una
-    membresía."""
-    builder = _TicketBuilder()
-    _agregar_encabezado_ticket(builder, "Pago de membresía")
+    membresía. `comprobante` es el ComprobanteElectronico tipo BOLETA de este
+    pago si ya fue ACEPTADO por SUNAT -- en ese caso el PDF es la
+    representación impresa real (con QR), no el comprobante interno."""
+    _op_gravada_pago, _igv_pago = _desglose_igv(pago.monto)
+    contenido_qr = _contenido_qr_si_aceptado(comprobante, _igv_pago, pago.monto)
+    es_boleta_real = contenido_qr is not None
 
-    builder.izquierda(f"N° de comprobante: PAGO-{pago.id_pago:06d}")
+    builder = _TicketBuilder()
+    _agregar_encabezado_ticket(
+        builder, "Pago de membresía", titulo="BOLETA DE VENTA ELECTRÓNICA" if es_boleta_real else "COMPROBANTE DE PAGO"
+    )
+
+    numero = f"{comprobante.serie}-{comprobante.correlativo:08d}" if es_boleta_real else f"PAGO-{pago.id_pago:06d}"
+    builder.izquierda(f"N° de comprobante: {numero}")
     builder.izquierda(f"Cliente: {cliente.nombres} {cliente.apellidos}")
     builder.izquierda(f"DNI: {cliente.dni or '-'}")
     builder.izquierda(f"Fecha de pago: {pago.fecha_pago}")
@@ -189,18 +257,28 @@ def generar_recibo_pago(pago, cliente) -> bytes:
     if pago.observacion:
         builder.izquierda(f"Observación: {pago.observacion}")
 
-    _agregar_pie_ticket(builder)
+    _agregar_pie_ticket(builder, contenido_qr)
     return _renderizar_ticket(builder)
 
 
-def generar_boleta_venta(venta, cliente) -> bytes:
+def generar_boleta_venta(venta, cliente, comprobante=None) -> bytes:
     """Comprobante en PDF (formato ticket 80mm) para una venta de productos
     (suplementos), con el desglose de IGV -- precio_venta ya lo incluye, así
-    que se calcula hacia atrás a partir del total (ver _desglose_igv)."""
-    builder = _TicketBuilder()
-    _agregar_encabezado_ticket(builder, "Venta de productos")
+    que se calcula hacia atrás a partir del total (ver _desglose_igv).
+    `comprobante` es el ComprobanteElectronico tipo BOLETA de esta venta si
+    ya fue ACEPTADO por SUNAT -- en ese caso el PDF es la representación
+    impresa real (con QR), no el comprobante interno."""
+    _op_gravada_venta, _igv_venta = _desglose_igv(venta.total)
+    contenido_qr = _contenido_qr_si_aceptado(comprobante, _igv_venta, venta.total)
+    es_boleta_real = contenido_qr is not None
 
-    builder.izquierda(f"N° de comprobante: VENTA-{venta.id_venta:06d}")
+    builder = _TicketBuilder()
+    _agregar_encabezado_ticket(
+        builder, "Venta de productos", titulo="BOLETA DE VENTA ELECTRÓNICA" if es_boleta_real else "COMPROBANTE DE PAGO"
+    )
+
+    numero = f"{comprobante.serie}-{comprobante.correlativo:08d}" if es_boleta_real else f"VENTA-{venta.id_venta:06d}"
+    builder.izquierda(f"N° de comprobante: {numero}")
     if cliente:
         builder.izquierda(f"Cliente: {cliente.nombres} {cliente.apellidos}")
         builder.izquierda(f"DNI: {cliente.dni or '-'}")
@@ -222,15 +300,14 @@ def generar_boleta_venta(venta, cliente) -> bytes:
     builder.izquierda(f"Subtotal: S/ {venta.subtotal:.2f}")
     builder.izquierda(f"Descuento: S/ {venta.descuento:.2f}")
 
-    op_gravada, igv = _desglose_igv(venta.total)
-    builder.izquierda(f"Op. gravada: S/ {op_gravada:.2f}")
-    builder.izquierda(f"IGV ({int(IGV_TASA * 100)}%): S/ {igv:.2f}")
+    builder.izquierda(f"Op. gravada: S/ {_op_gravada_venta:.2f}")
+    builder.izquierda(f"IGV ({int(IGV_TASA * 100)}%): S/ {_igv_venta:.2f}")
     builder.izquierda(f"Total: S/ {venta.total:.2f}", fuente="Helvetica-Bold", tamano=10)
 
     if venta.observaciones:
         builder.izquierda(f"Observaciones: {venta.observaciones}")
 
-    _agregar_pie_ticket(builder)
+    _agregar_pie_ticket(builder, contenido_qr)
     return _renderizar_ticket(builder)
 
 

@@ -19,7 +19,8 @@ from app.constants import (
     MSG_VENTA_NO_ENCONTRADA, MSG_VENTA_YA_CONFIRMADA,
     MSG_VENTA_NO_PENDIENTE, MSG_PRODUCTO_NO_ENCONTRADO,
     MSG_STOCK_INSUFICIENTE, MSG_DETALLE_VACIO, MSG_CANTIDAD_INVALIDA,
-    MSG_PRODUCTO_INACTIVO
+    MSG_PRODUCTO_INACTIVO, MSG_DOCUMENTO_CLIENTE_REQUERIDO,
+    UMBRAL_DNI_OBLIGATORIO_BOLETA,
 )
 
 router = APIRouter(dependencies=[Depends(obtener_usuario_actual)])
@@ -91,6 +92,24 @@ def crear_venta(
     if total < 0:
         total = 0
 
+    # SUNAT exige identificar al comprador (DNI) por encima de este monto --
+    # si no hay Cliente registrado, el DNI ocasional es la única forma de
+    # cumplirlo (ver app/facturacion_electronica/servicio.py, _declarar()).
+    if (
+        not venta.id_cliente
+        and total > UMBRAL_DNI_OBLIGATORIO_BOLETA
+        and not venta.numero_documento_cliente_ocasional
+    ):
+        raise HTTPException(status_code=422, detail=MSG_DOCUMENTO_CLIENTE_REQUERIDO)
+
+    # Si se dio el número pero no el tipo, se asume DNI (catálogo 06 SUNAT)
+    # -- es el único documento que un comprador ocasional de mostrador va a
+    # poder dar.
+    numero_doc_ocasional = None if venta.id_cliente else venta.numero_documento_cliente_ocasional
+    tipo_doc_ocasional = None
+    if numero_doc_ocasional:
+        tipo_doc_ocasional = venta.tipo_documento_cliente_ocasional or "1"
+
     nueva_venta = models.Venta(
         id_cliente=venta.id_cliente,
         id_usuario=usuario.get("id_usuario"),
@@ -98,7 +117,9 @@ def crear_venta(
         descuento=descuento,
         total=total,
         metodo_pago=venta.metodo_pago,
-        observaciones=venta.observaciones
+        observaciones=venta.observaciones,
+        tipo_documento_cliente_ocasional=tipo_doc_ocasional,
+        numero_documento_cliente_ocasional=numero_doc_ocasional,
     )
     db.add(nueva_venta)
     db.flush()
@@ -329,7 +350,13 @@ def descargar_boleta_venta(
             models.Cliente.id_cliente == venta.id_cliente
         ).first()
 
-    pdf_bytes = generar_boleta_venta(venta, cliente)
+    comprobante = db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_venta == venta.id_venta,
+        models.ComprobanteElectronico.tipo_documento == "BOLETA",
+        models.ComprobanteElectronico.estado == "ACEPTADO",
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+
+    pdf_bytes = generar_boleta_venta(venta, cliente, comprobante)
 
     return Response(
         content=pdf_bytes,
