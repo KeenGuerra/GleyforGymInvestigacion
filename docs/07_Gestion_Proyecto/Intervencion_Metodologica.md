@@ -1514,6 +1514,7 @@ La implementación siguió el backlog retrospectivo descrito en la sección 3.4,
 | 12 — Consolidación 5 | 14–15 Nov 2026 | Diseño unificado y modal de confirmación propio, lector de código de barras, confirmación manual de todos los pagos, reporte Excel general del negocio y de apoyo a las fichas del postest (F-04 a F-18), corrección de defectos | Pagos sin dependencia de terceros y reportes listos para el postest |
 | 13 — Documentación final | Nov 2026 | Redacción de la intervención metodológica del sistema | Documentación de tesis consistente con el sistema |
 | 14 — Consolidación 6 | 20 Nov 2026 | Corrección de fecha y hora a la zona horaria de Perú, avisos con imagen, configuración editable de contacto/redes/logo del gimnasio, Ventas rediseñada como tabla | Fecha de negocio correcta y datos de contacto editables sin desplegar |
+| 15 — Consolidación 7 | Nov–Dic 2026 | Emisión de comprobantes electrónicos (boleta de venta y nota de crédito) directamente ante los servicios web de SUNAT, con firma digital y código QR en la representación impresa que recibe el cliente | Comprobantes con validez tributaria emitidos automáticamente desde la confirmación de ventas y pagos |
 
 *Nota.* Elaboración propia, a partir del historial de control de versiones del repositorio Git.
 
@@ -2083,5 +2084,5 @@ El detalle completo de la instalación, la solución de problemas comunes, el pr
 La arquitectura actual cubre las necesidades del gimnasio en su escala presente. Las principales líneas de mejora para su escalabilidad y seguridad a largo plazo son las siguientes:
 
 - **Infraestructura de despliegue**: migrar el backend y la base de datos a un servidor privado virtual (VPS), lo que eliminaría el *cold start* del plan gratuito de Render (sección 7.2) y la expiración de la base de datos gratuita a los 90 días. Esa migración permitiría además ejecutar varios procesos del servidor en paralelo, distribuir el limitador de intentos de inicio de sesión mediante Redis en lugar de la memoria del proceso, y gestionar copias de seguridad propias de la base de datos.
-- **Facturación electrónica**: la emisión de comprobantes electrónicos ante SUNAT se evaluó y quedó fuera del alcance, porque el volumen actual de ventas del gimnasio no la justifica; se reconsideraría si el crecimiento del negocio la hiciera exigible.
+- **Facturación electrónica**: la emisión de comprobantes electrónicos ante SUNAT (boleta de venta y nota de crédito, con firma digital y código QR) se integró directamente contra los servicios web de SUNAT y se probó en su ambiente de pruebas; queda pendiente únicamente su activación en el ambiente de producción.
 - **Pagos en línea**: los pagos se confirman manualmente por el personal tras verificar la transferencia por Yape o Plin, o el pago en efectivo. La integración de una pasarela de pago en línea queda como una mejora futura, sujeta a que el gimnasio habilite una cuenta de comercio con el proveedor.

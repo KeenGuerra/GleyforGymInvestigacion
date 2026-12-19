@@ -285,18 +285,30 @@ Se agregó `DELETE /reportes/sistema/tiempos-respuesta?antes_de=YYYY-MM-DD` (sol
 
 ---
 
-## P-24 Facturación electrónica SUNAT — evaluado y descartado por ahora
+## P-24 Facturación electrónica SUNAT
 
-El recibo/boleta en PDF (`backend/app/recibos.py`) es un comprobante interno, no un documento tributario válido ante SUNAT — ya lo dice su propio disclaimer. Se evaluaron las rutas disponibles para emitir boletas electrónicas reales:
+~~Resuelto (2026-12)~~: se revirtió la decisión original de descartarla (ver historial de este punto más abajo) porque el RUC del gimnasio resultó ya estar designado emisor electrónico, y el usuario pidió construir la integración propia directamente contra los servicios de SUNAT en vez de contratar un OSE/PSE comercial.
 
-1. **PDF interno actual** (gratis, ya implementado, sin validez tributaria).
-2. **SEE-SOL de SUNAT**: gratis, SUNAT firma por el contribuyente (no exige certificado), pero es 100% manual vía el portal de SUNAT (Clave SOL) — sin API, no se puede integrar con este sistema sin que el staff digite cada venta dos veces.
-3. **OSE/PSE comercial con API** (ej. NubeFacT): integrable vía backend, pero de pago (~S/70-120/mes por hasta 500 comprobantes, sin plan gratuito con cupo garantizado encontrado).
-4. **Sistema propio ("SEE - Del Contribuyente")**: SUNAT ofrece un Certificado Digital Tributario (CDT) gratuito para esta vía (autorizado hasta el 31/12/2027 según la norma vigente), pero exige construir y mantener XML UBL 2.1 + firma XAdES-BES + envío SOAP (WS-Security) al webservice de SUNAT + decodificación de la CDR + QR + numeración propia de serie/correlativo + resumen diario de boletas — una integración del tamaño de la de Culqi, con mantenimiento perpetuo (SUNAT cambia la norma seguido) y cero margen de error (un XML mal armado no es un bug visual, es un comprobante que legalmente no existió).
+Se implementó el **sistema propio ("SEE - Del Contribuyente")**, descartando las opciones 2 y 3 evaluadas originalmente (SEE-SOL manual, OSE/PSE de pago): nuevo paquete `backend/app/facturacion_electronica/` que arma el XML UBL 2.1 de la Boleta (tipo 03) o la Nota de Crédito (tipo 07, para anulaciones), lo firma con XMLDSig enveloped (RSA-SHA256, sin necesitar XAdES-BES completo), lo envía por SOAP (`sendBill`, WS-Security) al webservice de SUNAT, y decodifica la Constancia de Recepción (CDR). Se declara automáticamente al confirmar cada Venta y cada Pago de membresía (`declarar_venta()`/`declarar_pago()` en `servicio.py`), y al anular cualquiera de los dos que ya tuviera un comprobante aceptado (`anular_comprobante()`, emite la Nota de Crédito referenciando el documento original). El XML firmado y el CDR se conservan en `ComprobanteElectronico` como respaldo de cada operación.
 
-**Decisión (2026-11)**: no se implementa ninguna de las opciones 2-4 por ahora. Además de quedar fuera del alcance original de la tesis (sección "Delimitación funcional": *"No incluye... facturación electrónica con SUNAT..."*), el gimnasio ya cobra en persona con un POS físico aparte (ver P-22) que probablemente ya emite boleta real por su cuenta — la "boleta" de este sistema solo cubre los pagos que pasan por Culqi (membresías/tienda online). El costo/riesgo de automatizarla no se justifica para ese volumen.
+La representación impresa (el PDF/ticket que recibe el cliente) incluye el código QR exigido por SUNAT cuando el comprobante ya fue aceptado — formato de los 10 campos (RUC, tipo de documento, serie, número, IGV, total, fecha, documento del adquirente, valor resumen) verificado contra la norma oficial (RS 114-2019/SUNAT, Anexo XIII), no contra una guía de terceros. Las ventas de mostrador sin cliente registrado exigen el DNI del comprador cuando el total supera S/700, como exige la misma norma.
 
-**Revisar más adelante solo si**: el negocio crece lo suficiente como para que SUNAT exija boleta electrónica real específicamente por las ventas/pagos que procesa este sistema — en ese caso, la ruta recomendada es contratar un OSE barato con API (opción 3), no construir la integración propia (opción 4).
+Probado de punta a punta contra el ambiente de pruebas (beta) de SUNAT, con el RUC y el Certificado Digital Tributario reales del gimnasio: tanto la Boleta como la Nota de Crédito fueron aceptadas (CDR con código de respuesta 0), y la representación impresa generada a partir de ese comprobante real trae el QR y el título correctos.
+
+**Pendiente, solo activación, no desarrollo**: confirmar contra el Manual del Programador vigente el WSDL de producción de SUNAT y cambiar el ambiente configurado de "beta" a "producción" — se hace solo con autorización explícita del usuario, dejando que la primera Boleta de producción sea una venta real en vez de una fabricada para la prueba.
+
+---
+
+### Historial de la decisión original (2026-11, descartada en 2026-12)
+
+El recibo/boleta en PDF (`backend/app/recibos.py`) era, hasta este punto, un comprobante interno, no un documento tributario válido ante SUNAT. Se habían evaluado las rutas disponibles para emitir boletas electrónicas reales:
+
+1. **PDF interno** (gratis, sin validez tributaria) — la opción que seguía vigente hasta la implementación de arriba.
+2. **SEE-SOL de SUNAT**: gratis, SUNAT firma por el contribuyente, pero 100% manual vía el portal (Clave SOL) — sin API, exigía digitar cada venta dos veces.
+3. **OSE/PSE comercial con API** (ej. NubeFacT): integrable vía backend, pero de pago (~S/70-120/mes por hasta 500 comprobantes).
+4. **Sistema propio ("SEE - Del Contribuyente")**: la opción finalmente implementada (ver arriba).
+
+La decisión de 2026-11 había sido no implementar ninguna de las opciones 2-4, por quedar fuera del alcance original de la tesis y porque el volumen de ventas de ese momento no la justificaba. Se revirtió en 2026-12 al confirmarse que el RUC ya estaba designado emisor electrónico (condición independiente del volumen de ventas) y al pedir el usuario explícitamente construir la integración propia.
 
 ---
 

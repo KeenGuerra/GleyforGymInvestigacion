@@ -342,21 +342,19 @@ Decisión ya tomada (ver Pendientes.md, P-16): migrar backend y base de datos a 
 
 # Prioridad Actual
 
-Ver el detalle completo, con archivos y líneas citadas, en [`docs/07_Gestion_Proyecto/Pendientes.md`](../07_Gestion_Proyecto/Pendientes.md). A noviembre de 2026, todos los puntos de prioridad Alta y Media de este roadmap ya están resueltos (verificación de correo, envío real de correo, cobertura de tests de Comercio, alertas de vencimiento, PDF de rutinas/nutrición, reportes operativos, tests de `Navbar.jsx`/`NotFound.jsx`, CI/CD). Lo que queda abierto:
+Ver el detalle completo, con archivos y líneas citadas, en [`docs/07_Gestion_Proyecto/Pendientes.md`](../07_Gestion_Proyecto/Pendientes.md). A diciembre de 2026, todos los puntos de prioridad Alta y Media de este roadmap ya están resueltos (verificación de correo, envío real de correo, cobertura de tests de Comercio, alertas de vencimiento, PDF de rutinas/nutrición, reportes operativos, tests de `Navbar.jsx`/`NotFound.jsx`, CI/CD, facturación electrónica SUNAT). Lo que queda abierto:
 
-## Media-Baja (bloqueado por una compra, no por desarrollo)
+## Media-Baja (bloqueado por decisiones externas, no por desarrollo)
 
 1. Migración del despliegue a un VPS de Hostinger (Pendientes.md, P-16) — bloqueada a que el usuario compre el plan.
 2. Resolver el rate limiting de login en memoria con Redis (P-10) y los backups automatizados propios (P-15) — ambos se implementan junto con el punto 1.
-
----
+3. Activar en producción la facturación electrónica SUNAT (Pendientes.md, P-24) — ya implementada y probada contra el ambiente de pruebas de SUNAT; solo falta confirmar el WSDL de producción vigente y cambiar el ambiente configurado, con autorización explícita del usuario.
 
 ## Baja
 
-1. Facturación electrónica SUNAT — evaluada y descartada por ahora; se reconsideraría solo si el volumen de ventas/pagos del gimnasio creciera lo suficiente (Pendientes.md, P-24).
-2. Monitoreo y tracking de errores (Sentry u otro APM).
-3. SaaS Multi Gimnasio.
-4. Machine Learning / Wearables.
+1. Monitoreo y tracking de errores (Sentry u otro APM).
+2. SaaS Multi Gimnasio.
+3. Machine Learning / Wearables.
 
 ---
 
@@ -386,17 +384,19 @@ Mientras no se compre el VPS, no hay ningún otro sprint de desarrollo priorizad
 ## Versión
 
 ```text
-SistemaGimnasioGleyforGym v2.0 Web — sexta iteración de consolidación (20/11/2026)
+SistemaGimnasioGleyforGym v2.0 Web — séptima iteración de consolidación (19/12/2026)
 ```
 
 ## Progreso Estimado
 
 ```text
 Núcleo funcional (backend + web-admin): completo, incluidos Comercio, Avisos
-(con imagen), Configuración del sitio, Entrenadores y Auditoría.
-Pendiente: solo la migración de infraestructura a un VPS propio (bloqueada a
-que se compre el plan) y, a futuro, facturación electrónica SUNAT si el
-volumen de ventas lo llegara a exigir.
+(con imagen), Configuración del sitio, Entrenadores, Auditoría y facturación
+electrónica SUNAT (Boleta y Nota de Crédito, probadas contra el ambiente de
+pruebas de SUNAT).
+Pendiente: la migración de infraestructura a un VPS propio (bloqueada a que
+se compre el plan) y activar en producción la facturación electrónica
+(bloqueada solo a la autorización del usuario).
 ```
 
 ## Próxima Meta
