@@ -233,6 +233,16 @@ function Pagos() {
     }
   };
 
+  const descargarNotaCredito = async (id_pago) => {
+    try {
+      const res = await api.get(`/pagos/${id_pago}/nota-credito`, { responseType: "blob" });
+      descargarBlob(res.data, `nota-credito-pago-${id_pago}.pdf`);
+    } catch (error) {
+      console.error(error);
+      setError("No se pudo descargar la nota de crédito");
+    }
+  };
+
   const pagosFiltrados = pagos.filter((pago) => {
     const texto = busqueda.toLowerCase();
     return (
@@ -456,6 +466,12 @@ function Pagos() {
                     </button>
                   )}
                   <button className="btn-secondary" onClick={() => descargarRecibo(p.id_pago)}>Recibo</button>
+                  {comprobantesPorPago[p.id_pago]?.tipo_documento === "NOTA_CREDITO" &&
+                    comprobantesPorPago[p.id_pago]?.estado === "ACEPTADO" && (
+                      <button className="btn-secondary" onClick={() => descargarNotaCredito(p.id_pago)}>
+                        Nota de crédito
+                      </button>
+                    )}
                   <button
                     className="btn-danger"
                     onClick={() => anularPago(p.id_pago)}

@@ -219,6 +219,15 @@ function Ventas() {
     }
   };
 
+  const descargarNotaCredito = async (id) => {
+    try {
+      const res = await api.get(`/ventas/${id}/nota-credito`, { responseType: "blob" });
+      descargarBlob(res.data, `nota-credito-venta-${id}.pdf`);
+    } catch {
+      setError("No se pudo descargar la nota de crédito");
+    }
+  };
+
   const filtradasPorBusqueda = ventas.filter((v) => {
     const t = busqueda.toLowerCase();
     return (
@@ -483,6 +492,13 @@ function Ventas() {
                             </button>
                           </>
                         )}
+                        {v.estado === "ANULADA" &&
+                          comprobantesPorVenta[v.id_venta]?.tipo_documento === "NOTA_CREDITO" &&
+                          comprobantesPorVenta[v.id_venta]?.estado === "ACEPTADO" && (
+                            <button className="btn-secondary" onClick={() => descargarNotaCredito(v.id_venta)}>
+                              Descargar nota de crédito
+                            </button>
+                          )}
                       </div>
                     </td>
                   </tr>

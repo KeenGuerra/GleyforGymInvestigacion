@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import api from "../api/api";
 import { useClienteActual } from "../hooks/useClienteActual";
 import { formatearFecha as formatearFechaBase } from "../utils/formatearFecha";
+import { descargarBlob } from "../utils/descargarArchivo";
 
 function MiMembresia() {
   const { cliente, error: errorCliente } = useClienteActual();
@@ -98,6 +99,23 @@ function MiMembresia() {
     : null;
   const puedeComprar = !membresiaActiva && !membresiaPendiente;
   const planesDisponibles = planes.filter((p) => p.estado === "ACTIVO");
+
+  const pagoDeMembresiaActiva = membresiaActiva
+    ? pagos.find(
+        (p) => p.estado === "PAGADO" && p.id_cliente_membresia === membresiaActiva.id_cliente_membresia
+      )
+    : null;
+
+  const descargarMiRecibo = async () => {
+    if (!pagoDeMembresiaActiva) return;
+    try {
+      const res = await api.get(`/pagos/${pagoDeMembresiaActiva.id_pago}/recibo`, { responseType: "blob" });
+      descargarBlob(res.data, `recibo-pago-${pagoDeMembresiaActiva.id_pago}.pdf`);
+    } catch (err) {
+      console.error(err);
+      setError("No se pudo descargar tu recibo.");
+    }
+  };
 
   const comprarPlan = async (id_membresia) => {
     try {
@@ -213,6 +231,12 @@ function MiMembresia() {
                 <strong>S/ {obtenerPrecio(membresiaActiva)}</strong>
                 <span>{membresiaActiva.plan?.duracion_dias || "-"} días</span>
               </div>
+
+              {pagoDeMembresiaActiva && (
+                <button className="btn-secondary btn-full-top" onClick={descargarMiRecibo}>
+                  Descargar mi recibo
+                </button>
+              )}
             </section>
           )}
 

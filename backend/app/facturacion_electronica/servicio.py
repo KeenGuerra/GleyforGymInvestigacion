@@ -32,6 +32,7 @@ def _declarar(
     numero_doc_cliente: str | None,
     nombre_cliente: str,
     items: list[ItemBoleta],
+    comprobante_existente: models.ComprobanteElectronico | None = None,
 ) -> models.ComprobanteElectronico | None:
     if not _sunat_configurado():
         logger.info(
@@ -42,8 +43,16 @@ def _declarar(
         )
         return None
 
-    serie = config.SUNAT_SERIE_BOLETA
-    correlativo = numeracion.siguiente_correlativo(db, serie)
+    # Un reintento (ver routes/facturacion_electronica.py) reutiliza la misma
+    # serie-correlativo ya asignada en vez de pedir una nueva -- de lo
+    # contrario cada reintento de un comprobante RECHAZADO quemaría un
+    # número oficial más, dejando el anterior huérfano para siempre.
+    if comprobante_existente is not None:
+        serie = comprobante_existente.serie
+        correlativo = comprobante_existente.correlativo
+    else:
+        serie = config.SUNAT_SERIE_BOLETA
+        correlativo = numeracion.siguiente_correlativo(db, serie)
 
     ahora = zona_horaria.ahora()
     xml_sin_firmar, id_documento = construir_boleta_xml(
@@ -59,17 +68,23 @@ def _declarar(
         items=items,
     )
 
-    comprobante = models.ComprobanteElectronico(
-        tipo_operacion=tipo_operacion,
-        id_venta=id_venta,
-        id_pago=id_pago,
-        serie=serie,
-        correlativo=correlativo,
-        tipo_documento_cliente=tipo_doc_cliente,
-        numero_documento_cliente=numero_doc_cliente,
-        estado="PENDIENTE",
-    )
-    db.add(comprobante)
+    if comprobante_existente is not None:
+        comprobante = comprobante_existente
+        comprobante.tipo_documento_cliente = tipo_doc_cliente
+        comprobante.numero_documento_cliente = numero_doc_cliente
+        comprobante.estado = "PENDIENTE"
+    else:
+        comprobante = models.ComprobanteElectronico(
+            tipo_operacion=tipo_operacion,
+            id_venta=id_venta,
+            id_pago=id_pago,
+            serie=serie,
+            correlativo=correlativo,
+            tipo_documento_cliente=tipo_doc_cliente,
+            numero_documento_cliente=numero_doc_cliente,
+            estado="PENDIENTE",
+        )
+        db.add(comprobante)
     db.commit()
     db.refresh(comprobante)
 
@@ -117,7 +132,9 @@ def _items_de_pago(pago: models.Pago) -> list[ItemBoleta]:
     return [ItemBoleta(descripcion=nombre_membresia, cantidad=1, precio_unitario_con_igv=pago.monto)]
 
 
-def declarar_venta(venta: models.Venta, db: Session) -> models.ComprobanteElectronico | None:
+def declarar_venta(
+    venta: models.Venta, db: Session, *, comprobante_existente: models.ComprobanteElectronico | None = None
+) -> models.ComprobanteElectronico | None:
     if venta.cliente:
         tipo_doc_cliente = "1"  # DNI, catálogo 06 SUNAT
         numero_doc_cliente = venta.cliente.dni
@@ -139,10 +156,13 @@ def declarar_venta(venta: models.Venta, db: Session) -> models.ComprobanteElectr
         numero_doc_cliente=numero_doc_cliente,
         nombre_cliente=nombre_cliente,
         items=_items_de_venta(venta),
+        comprobante_existente=comprobante_existente,
     )
 
 
-def declarar_pago(pago: models.Pago, db: Session) -> models.ComprobanteElectronico | None:
+def declarar_pago(
+    pago: models.Pago, db: Session, *, comprobante_existente: models.ComprobanteElectronico | None = None
+) -> models.ComprobanteElectronico | None:
     cliente = pago.cliente
     return _declarar(
         db,
@@ -153,6 +173,7 @@ def declarar_pago(pago: models.Pago, db: Session) -> models.ComprobanteElectroni
         numero_doc_cliente=cliente.dni if cliente else None,
         nombre_cliente=f"{cliente.nombres} {cliente.apellidos}" if cliente else "CLIENTE VARIOS",
         items=_items_de_pago(pago),
+        comprobante_existente=comprobante_existente,
     )
 
 
@@ -162,6 +183,7 @@ def anular_comprobante(
     *,
     motivo_codigo: str = "01",
     motivo_descripcion: str = "Anulación de la operación",
+    nota_credito_existente: models.ComprobanteElectronico | None = None,
 ) -> models.ComprobanteElectronico | None:
     """Emite una Nota de Crédito que anula/corrige una Boleta ya `ACEPTADO`
     por SUNAT -- se usa para toda anulación de Venta/Pago, sin importar
@@ -185,8 +207,15 @@ def anular_comprobante(
         items = _items_de_pago(comprobante.pago)
         cliente = comprobante.pago.cliente
 
-    serie = config.SUNAT_SERIE_NOTA_CREDITO
-    correlativo = numeracion.siguiente_correlativo(db, serie)
+    # Igual criterio que en _declarar(): reintentar una Nota de Crédito
+    # rechazada reutiliza su propia serie-correlativo en vez de pedir una
+    # nueva.
+    if nota_credito_existente is not None:
+        serie = nota_credito_existente.serie
+        correlativo = nota_credito_existente.correlativo
+    else:
+        serie = config.SUNAT_SERIE_NOTA_CREDITO
+        correlativo = numeracion.siguiente_correlativo(db, serie)
     id_documento_referencia = f"{comprobante.serie}-{comprobante.correlativo:08d}"
 
     # Se reutiliza la identificación ya declarada en la Boleta original (en
@@ -213,21 +242,27 @@ def anular_comprobante(
         motivo_descripcion=motivo_descripcion,
     )
 
-    nota_credito = models.ComprobanteElectronico(
-        tipo_operacion=comprobante.tipo_operacion,
-        id_venta=comprobante.id_venta,
-        id_pago=comprobante.id_pago,
-        tipo_documento="NOTA_CREDITO",
-        id_comprobante_referencia=comprobante.id_comprobante,
-        motivo_codigo=motivo_codigo,
-        motivo_descripcion=motivo_descripcion,
-        serie=serie,
-        correlativo=correlativo,
-        tipo_documento_cliente=tipo_doc_cliente,
-        numero_documento_cliente=numero_doc_cliente,
-        estado="PENDIENTE",
-    )
-    db.add(nota_credito)
+    if nota_credito_existente is not None:
+        nota_credito = nota_credito_existente
+        nota_credito.tipo_documento_cliente = tipo_doc_cliente
+        nota_credito.numero_documento_cliente = numero_doc_cliente
+        nota_credito.estado = "PENDIENTE"
+    else:
+        nota_credito = models.ComprobanteElectronico(
+            tipo_operacion=comprobante.tipo_operacion,
+            id_venta=comprobante.id_venta,
+            id_pago=comprobante.id_pago,
+            tipo_documento="NOTA_CREDITO",
+            id_comprobante_referencia=comprobante.id_comprobante,
+            motivo_codigo=motivo_codigo,
+            motivo_descripcion=motivo_descripcion,
+            serie=serie,
+            correlativo=correlativo,
+            tipo_documento_cliente=tipo_doc_cliente,
+            numero_documento_cliente=numero_doc_cliente,
+            estado="PENDIENTE",
+        )
+        db.add(nota_credito)
     db.commit()
     db.refresh(nota_credito)
 
@@ -244,6 +279,13 @@ def anular_comprobante(
         nota_credito.fecha_envio = zona_horaria.ahora()
         nota_credito.xml_firmado = xml_firmado
         nota_credito.cdr_zip = respuesta.cdr_zip
+        # La Boleta original solo se marca ANULADO cuando SUNAT de verdad
+        # aceptó la corrección -- si la Nota de Crédito falla/rechaza, la
+        # Boleta sigue siendo, para SUNAT, el documento válido, y debe
+        # poder reintentarse (la guarda de esta función exige
+        # estado == "ACEPTADO" para eso).
+        if nota_credito.estado == "ACEPTADO":
+            comprobante.estado = "ANULADO"
     except Exception:
         logger.exception(
             "Fallo declarando la Nota de Crédito %s-%s para el comprobante id=%s",

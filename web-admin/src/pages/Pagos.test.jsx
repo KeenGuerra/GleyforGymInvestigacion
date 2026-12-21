@@ -13,6 +13,10 @@ vi.mock("../api/api", () => ({
   },
 }));
 
+vi.mock("../utils/descargarArchivo", () => ({
+  descargarBlob: vi.fn(),
+}));
+
 const mockPagos = [
   {
     id_pago: 1,
@@ -80,6 +84,45 @@ describe("Pagos Page Component", () => {
     await waitFor(() => {
       expect(screen.getByText("Rechazado")).toBeDefined();
     });
+  });
+
+  it("downloads the credit note for a payment whose receipt was credited", async () => {
+    const { descargarBlob } = await import("../utils/descargarArchivo");
+    api.get.mockImplementation((url) => {
+      if (url.includes("/clientes/")) return Promise.resolve({ data: mockClientes });
+      if (url.includes("/cliente-membresias/")) return Promise.resolve({ data: mockAsignaciones });
+      if (url.includes("/comprobante-electronico")) {
+        return Promise.resolve({ data: { id_comprobante: 2, tipo_documento: "NOTA_CREDITO", estado: "ACEPTADO" } });
+      }
+      if (url === "/pagos/1/nota-credito") return Promise.resolve({ data: new Blob() });
+      return Promise.resolve({ data: mockPagos });
+    });
+
+    render(<Pagos />);
+
+    await waitFor(() => expect(screen.getByText("Nota de crédito")).toBeDefined());
+    fireEvent.click(screen.getByText("Nota de crédito"));
+
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith("/pagos/1/nota-credito", { responseType: "blob" });
+      expect(descargarBlob).toHaveBeenCalledWith(expect.anything(), "nota-credito-pago-1.pdf");
+    });
+  });
+
+  it("does not show the credit note button when the receipt is still accepted", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.includes("/clientes/")) return Promise.resolve({ data: mockClientes });
+      if (url.includes("/cliente-membresias/")) return Promise.resolve({ data: mockAsignaciones });
+      if (url.includes("/comprobante-electronico")) {
+        return Promise.resolve({ data: { id_comprobante: 1, estado: "ACEPTADO" } });
+      }
+      return Promise.resolve({ data: mockPagos });
+    });
+
+    render(<Pagos />);
+
+    await waitFor(() => expect(screen.getAllByText("Juan Perez").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Nota de crédito")).toBeNull();
   });
 
   it("shows the plan name in the Membresía dropdown, not just its internal id", async () => {

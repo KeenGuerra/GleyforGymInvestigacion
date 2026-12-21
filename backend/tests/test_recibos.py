@@ -20,6 +20,7 @@ from app.recibos import (
     _desglose_igv, IGV_TASA, _obtener_imagen_reader, generar_pdf_rutina,
     _envolver_texto, ANCHO_UTIL_TICKET, ANCHO_TICKET,
     generar_boleta_venta, generar_recibo_pago,
+    generar_nota_credito_venta, generar_nota_credito_pago,
 )
 
 
@@ -229,6 +230,83 @@ def test_generar_recibo_pago_con_comprobante_aceptado_agrega_el_qr():
     _ancho, alto_con_qr = _media_box(generar_recibo_pago(pago, cliente, _comprobante_de_prueba()))
 
     assert alto_con_qr > alto_sin_qr
+
+
+def test_generar_boleta_venta_anulada_ya_no_trae_qr():
+    """Regresión del bug real: una Boleta ANULADO (ver
+    app/facturacion_electronica/servicio.py, anular_comprobante()) no debe
+    seguir mostrando el QR como si la venta siguiera vigente."""
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    venta = _venta_de_prueba(1)
+
+    _ancho, alto_aceptado = _media_box(generar_boleta_venta(venta, cliente, _comprobante_de_prueba()))
+    _ancho, alto_anulado = _media_box(generar_boleta_venta(venta, cliente, _comprobante_de_prueba(estado="ANULADO")))
+
+    # Ambos muestran el número real (no el interno) y un pie de una sola
+    # línea, pero el ANULADO no dibuja el QR (que ocupa mucho más espacio).
+    assert alto_anulado < alto_aceptado
+
+
+def test_generar_boleta_venta_anulada_sin_nota_credito_dice_en_tramite():
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    venta = _venta_de_prueba(1)
+
+    # No debe lanzar aunque todavía no haya Nota de Crédito (la venta ya
+    # está anulada en el sistema, pero SUNAT no confirmó la corrección).
+    pdf = generar_boleta_venta(venta, cliente, _comprobante_de_prueba(estado="ANULADO"), nota_credito=None)
+    assert pdf[:4] == b"%PDF"
+
+
+def _nota_credito_de_prueba(fecha_emision):
+    return SimpleNamespace(
+        serie="BC01", correlativo=1, estado="ACEPTADO", motivo_descripcion="Anulación de la operación",
+        fecha_emision=fecha_emision, tipo_documento_cliente="1", numero_documento_cliente="12345678",
+        xml_firmado="<x><ds:DigestValue>nc-digest==</ds:DigestValue></x>",
+    )
+
+
+def test_generar_recibo_pago_anulado_con_nota_credito_referencia_su_numero():
+    pago = SimpleNamespace(
+        id_pago=1, fecha_pago="2026-11-12", metodo_pago="YAPE", monto=100.0,
+        estado="ANULADO", observacion=None, cliente_membresia=None,
+    )
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    comprobante_original = _comprobante_de_prueba(estado="ANULADO")
+    nota_credito = _nota_credito_de_prueba(comprobante_original.fecha_emision)
+
+    pdf = generar_recibo_pago(pago, cliente, comprobante_original, nota_credito)
+    assert pdf[:4] == b"%PDF"
+
+
+def test_generar_nota_credito_venta_produce_un_pdf_con_qr():
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    venta = _venta_de_prueba(1)
+    comprobante_original = _comprobante_de_prueba(estado="ANULADO")
+    nota_credito = _nota_credito_de_prueba(comprobante_original.fecha_emision)
+
+    pdf_sin_nota = generar_boleta_venta(venta, cliente, comprobante_original, nota_credito)
+    pdf_nota = generar_nota_credito_venta(venta, cliente, comprobante_original, nota_credito)
+
+    assert pdf_nota[:4] == b"%PDF"
+    # La representación de la Nota de Crédito trae su propio QR (RS
+    # 340-2017), así que no debería quedar más chica que la Boleta anulada
+    # (que ya no lleva QR, ver test de arriba).
+    _ancho, alto_boleta_anulada = _media_box(pdf_sin_nota)
+    _ancho, alto_nota_credito = _media_box(pdf_nota)
+    assert alto_nota_credito > alto_boleta_anulada
+
+
+def test_generar_nota_credito_pago_produce_un_pdf_con_qr():
+    pago = SimpleNamespace(
+        id_pago=1, fecha_pago="2026-11-12", metodo_pago="YAPE", monto=100.0,
+        estado="ANULADO", observacion=None, cliente_membresia=None,
+    )
+    cliente = SimpleNamespace(nombres="Juan", apellidos="Perez", dni="12345678")
+    comprobante_original = _comprobante_de_prueba(estado="ANULADO")
+    nota_credito = _nota_credito_de_prueba(comprobante_original.fecha_emision)
+
+    pdf = generar_nota_credito_pago(pago, cliente, comprobante_original, nota_credito)
+    assert pdf[:4] == b"%PDF"
 
 
 def test_generar_boleta_venta_el_alto_crece_con_mas_productos():

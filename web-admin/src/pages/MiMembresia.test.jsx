@@ -11,6 +11,10 @@ vi.mock("../api/api", () => ({
   },
 }));
 
+vi.mock("../utils/descargarArchivo", () => ({
+  descargarBlob: vi.fn(),
+}));
+
 describe("MiMembresia Page Component", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -138,6 +142,49 @@ describe("MiMembresia Page Component", () => {
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith("/cliente-membresias/comprar", { id_membresia: 7 });
     });
+  });
+
+  it("lets the client download their own receipt for the active membership's payment", async () => {
+    const { descargarBlob } = await import("../utils/descargarArchivo");
+    api.get.mockImplementation((url) => {
+      if (url.includes("/clientes/usuario/")) return Promise.resolve({ data: { id_cliente: 1 } });
+      if (url.includes("/cliente-membresias/cliente/")) {
+        return Promise.resolve({
+          data: [{
+            id_cliente_membresia: 1, id_membresia: 5, precio_asignado: 120,
+            fecha_inicio: "2026-06-01", fecha_fin: "2026-09-01", estado: "ACTIVA",
+          }],
+        });
+      }
+      if (url.includes("/membresias/")) {
+        return Promise.resolve({ data: [{ id_membresia: 5, nombre: "Plan Fuerza Semestral", estado: "ACTIVO" }] });
+      }
+      if (url.includes("/pagos/cliente/")) {
+        return Promise.resolve({
+          data: [{ id_pago: 42, id_cliente_membresia: 1, estado: "PAGADO", monto: 120 }],
+        });
+      }
+      if (url === "/pagos/42/recibo") return Promise.resolve({ data: new Blob() });
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<MiMembresia />);
+    await waitFor(() => expect(screen.getByText("Descargar mi recibo")).toBeDefined());
+
+    fireEvent.click(screen.getByText("Descargar mi recibo"));
+
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith("/pagos/42/recibo", { responseType: "blob" });
+      expect(descargarBlob).toHaveBeenCalledWith(expect.anything(), "recibo-pago-42.pdf");
+    });
+  });
+
+  it("does not show the download-receipt button when there is no paid payment yet", async () => {
+    render(<MiMembresia />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Plan Fuerza Semestral/i).length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByText("Descargar mi recibo")).toBeNull();
   });
 
   it("shows a 'pagar con yape' button that toggles the static QR when a payment is pending", async () => {

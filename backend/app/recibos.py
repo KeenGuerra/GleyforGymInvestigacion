@@ -58,6 +58,7 @@ AVISO_LEGAL = "Comprobante de pago interno -- no es boleta ni factura electróni
 # denominación). Solo se usa cuando hay un ComprobanteElectronico ACEPTADO
 # -- ver _agregar_pie_ticket().
 LEYENDA_BOLETA_ELECTRONICA = "Representación impresa de la BOLETA DE VENTA ELECTRÓNICA"
+LEYENDA_NOTA_CREDITO_ELECTRONICA = "Representación impresa de la NOTA DE CRÉDITO ELECTRÓNICA"
 LADO_QR = 2.8 * cm
 
 
@@ -168,12 +169,20 @@ def _agregar_encabezado_ticket(builder: _TicketBuilder, subtitulo: str, titulo: 
     builder.espacio(0.25 * cm)
 
 
-def _agregar_pie_ticket(builder: _TicketBuilder, contenido_qr: str | None = None) -> None:
-    """Sin `contenido_qr`: pie del comprobante interno (aviso legal). Con
-    `contenido_qr`: pie de una Boleta electrónica real ya aceptada -- el QR
-    exigido por SUNAT (RS 114-2019, Anexo XIII num. 5.1.3/5.1.4) en vez del
-    aviso legal, que ya no aplica."""
+def _agregar_pie_ticket(
+    builder: _TicketBuilder, contenido_qr: str | None = None, texto_anulado: str | None = None
+) -> None:
+    """Sin `contenido_qr` ni `texto_anulado`: pie del comprobante interno
+    (aviso legal). Con `contenido_qr`: pie de un documento electrónico real
+    ya aceptado -- el QR exigido por SUNAT (RS 114-2019, Anexo XIII num.
+    5.1.3/5.1.4; RS 340-2017 extiende la misma exigencia a la nota
+    vinculada) en vez del aviso legal, que ya no aplica. Con
+    `texto_anulado`: la Boleta fue real pero ya fue anulada por una Nota de
+    Crédito -- nunca se vuelve a mostrar su QR como si siguiera vigente."""
     builder.espacio(0.25 * cm)
+    if texto_anulado is not None:
+        builder.centrado(texto_anulado, fuente="Helvetica-Bold", tamano=7)
+        return
     if contenido_qr is None:
         builder.centrado(AVISO_LEGAL, fuente="Helvetica-Oblique", tamano=6)
         return
@@ -183,17 +192,24 @@ def _agregar_pie_ticket(builder: _TicketBuilder, contenido_qr: str | None = None
     builder.centrado(LEYENDA_BOLETA_ELECTRONICA, fuente="Helvetica-Oblique", tamano=6)
 
 
-def _contenido_qr_si_aceptado(comprobante, igv: float, total: float) -> str | None:
-    """`comprobante` es el ComprobanteElectronico tipo BOLETA ya cargado por
-    la ruta (ver app/routes/ventas.py y app/routes/pagos.py) -- None si la
-    venta/pago no tiene ninguno o no fue ACEPTADO por SUNAT, en cuyo caso el
+def _es_boleta_anulada(comprobante) -> bool:
+    """True si `comprobante` es la Boleta real de esta venta/pago pero ya
+    fue anulada mediante una Nota de Crédito aceptada por SUNAT (ver
+    app/facturacion_electronica/servicio.py, anular_comprobante())."""
+    return comprobante is not None and comprobante.tipo_documento == "BOLETA" and comprobante.estado == "ANULADO"
+
+
+def _contenido_qr_si_aceptado(comprobante, igv: float, total: float, tipo_documento: str = "03") -> str | None:
+    """`comprobante` es el ComprobanteElectronico (Boleta o Nota de Crédito)
+    ya cargado por la ruta (ver app/routes/ventas.py y app/routes/pagos.py)
+    -- None si no hay ninguno o no fue ACEPTADO por SUNAT, en cuyo caso el
     PDF se queda exactamente como el comprobante interno de siempre."""
-    if comprobante is None or comprobante.tipo_documento != "BOLETA" or comprobante.estado != "ACEPTADO":
+    if comprobante is None or comprobante.estado != "ACEPTADO":
         return None
     valor_resumen = qr_boleta.extraer_valor_resumen(comprobante.xml_firmado) if comprobante.xml_firmado else ""
     return qr_boleta.construir_contenido_qr(
         ruc_emisor=config.SUNAT_RUC,
-        tipo_documento="03",
+        tipo_documento=tipo_documento,
         serie=comprobante.serie,
         correlativo=comprobante.correlativo,
         igv=igv,
@@ -203,6 +219,20 @@ def _contenido_qr_si_aceptado(comprobante, igv: float, total: float) -> str | No
         numero_doc_cliente=comprobante.numero_documento_cliente,
         valor_resumen=valor_resumen,
     )
+
+
+def _texto_anulado_si_corresponde(comprobante, nota_credito) -> str | None:
+    """Texto del pie para una Boleta real ya anulada -- reemplaza el QR y el
+    aviso legal. Si la Nota de Crédito todavía no fue aceptada por SUNAT
+    (aunque la venta/pago ya esté anulada en el sistema), se avisa que está
+    en trámite en vez de inventar un número que todavía no es válido."""
+    if not _es_boleta_anulada(comprobante):
+        return None
+    if nota_credito is not None and nota_credito.estado == "ACEPTADO":
+        referencia = f"{nota_credito.serie}-{nota_credito.correlativo:08d}"
+    else:
+        referencia = "en trámite"
+    return f"ANULADA mediante Nota de Crédito {referencia}. Este documento ya no es válido como comprobante de pago."
 
 
 def _renderizar_ticket(builder: _TicketBuilder) -> bytes:
@@ -218,14 +248,17 @@ def _renderizar_ticket(builder: _TicketBuilder) -> bytes:
     return buffer.read()
 
 
-def generar_recibo_pago(pago, cliente, comprobante=None) -> bytes:
+def generar_recibo_pago(pago, cliente, comprobante=None, nota_credito=None) -> bytes:
     """Comprobante de pago en PDF (formato ticket 80mm) para el pago de una
     membresía. `comprobante` es el ComprobanteElectronico tipo BOLETA de este
     pago si ya fue ACEPTADO por SUNAT -- en ese caso el PDF es la
-    representación impresa real (con QR), no el comprobante interno."""
+    representación impresa real (con QR), no el comprobante interno.
+    `nota_credito` solo aplica si `comprobante` ya fue ANULADO: identifica
+    qué Nota de Crédito lo anuló, para mostrarlo en vez del QR."""
     _op_gravada_pago, _igv_pago = _desglose_igv(pago.monto)
+    anulada = _es_boleta_anulada(comprobante)
     contenido_qr = _contenido_qr_si_aceptado(comprobante, _igv_pago, pago.monto)
-    es_boleta_real = contenido_qr is not None
+    es_boleta_real = contenido_qr is not None or anulada
 
     builder = _TicketBuilder()
     _agregar_encabezado_ticket(
@@ -257,20 +290,22 @@ def generar_recibo_pago(pago, cliente, comprobante=None) -> bytes:
     if pago.observacion:
         builder.izquierda(f"Observación: {pago.observacion}")
 
-    _agregar_pie_ticket(builder, contenido_qr)
+    _agregar_pie_ticket(builder, contenido_qr, _texto_anulado_si_corresponde(comprobante, nota_credito))
     return _renderizar_ticket(builder)
 
 
-def generar_boleta_venta(venta, cliente, comprobante=None) -> bytes:
+def generar_boleta_venta(venta, cliente, comprobante=None, nota_credito=None) -> bytes:
     """Comprobante en PDF (formato ticket 80mm) para una venta de productos
     (suplementos), con el desglose de IGV -- precio_venta ya lo incluye, así
     que se calcula hacia atrás a partir del total (ver _desglose_igv).
     `comprobante` es el ComprobanteElectronico tipo BOLETA de esta venta si
     ya fue ACEPTADO por SUNAT -- en ese caso el PDF es la representación
-    impresa real (con QR), no el comprobante interno."""
+    impresa real (con QR), no el comprobante interno. `nota_credito` solo
+    aplica si `comprobante` ya fue ANULADO."""
     _op_gravada_venta, _igv_venta = _desglose_igv(venta.total)
+    anulada = _es_boleta_anulada(comprobante)
     contenido_qr = _contenido_qr_si_aceptado(comprobante, _igv_venta, venta.total)
-    es_boleta_real = contenido_qr is not None
+    es_boleta_real = contenido_qr is not None or anulada
 
     builder = _TicketBuilder()
     _agregar_encabezado_ticket(
@@ -307,7 +342,85 @@ def generar_boleta_venta(venta, cliente, comprobante=None) -> bytes:
     if venta.observaciones:
         builder.izquierda(f"Observaciones: {venta.observaciones}")
 
-    _agregar_pie_ticket(builder, contenido_qr)
+    _agregar_pie_ticket(builder, contenido_qr, _texto_anulado_si_corresponde(comprobante, nota_credito))
+    return _renderizar_ticket(builder)
+
+
+def _agregar_pie_nota_credito(builder: _TicketBuilder, nota_credito, igv: float, total: float) -> None:
+    """Pie de la Nota de Crédito con su propio QR -- RS 340-2017/SUNAT exige
+    el mismo código QR en la representación impresa de "la nota electrónica
+    vinculada" a una Boleta, no solo en la Boleta misma. Reutiliza el mismo
+    formato de 10 campos (RS 114-2019, Anexo XIII) con tipo de documento
+    "07" (nota de crédito) en vez de "03"."""
+    contenido_qr = _contenido_qr_si_aceptado(nota_credito, igv, total, tipo_documento="07")
+    builder.espacio(0.25 * cm)
+    if contenido_qr is None:
+        builder.centrado(
+            "Nota de crédito pendiente de confirmación por SUNAT.", fuente="Helvetica-Oblique", tamano=6
+        )
+        return
+    datos_png = qr_boleta.generar_imagen_qr_png(contenido_qr)
+    builder.imagen_centrada(datos_png, LADO_QR)
+    builder.espacio(0.1 * cm)
+    builder.centrado(LEYENDA_NOTA_CREDITO_ELECTRONICA, fuente="Helvetica-Oblique", tamano=6)
+
+
+def generar_nota_credito_venta(venta, cliente, comprobante_original, nota_credito) -> bytes:
+    """Representación impresa de la Nota de Crédito que anuló la Boleta de
+    una venta de productos -- mismo detalle de items que
+    generar_boleta_venta(), pero identificando la Boleta que corrige."""
+    _op_gravada, igv = _desglose_igv(venta.total)
+
+    builder = _TicketBuilder()
+    _agregar_encabezado_ticket(builder, "Anulación de venta", titulo="NOTA DE CRÉDITO ELECTRÓNICA")
+
+    builder.izquierda(f"N° de comprobante: {nota_credito.serie}-{nota_credito.correlativo:08d}")
+    builder.izquierda(f"Anula la Boleta N°: {comprobante_original.serie}-{comprobante_original.correlativo:08d}")
+    builder.izquierda(f"Motivo: {nota_credito.motivo_descripcion or '-'}")
+    if cliente:
+        builder.izquierda(f"Cliente: {cliente.nombres} {cliente.apellidos}")
+        builder.izquierda(f"DNI: {cliente.dni or '-'}")
+    else:
+        builder.izquierda("Cliente: Venta general (sin cliente registrado)")
+    builder.izquierda(f"Fecha: {venta.fecha_venta}")
+    builder.espacio(0.15 * cm)
+
+    builder.izquierda("Detalle:", fuente="Helvetica-Bold", tamano=8)
+    for detalle in venta.detalles:
+        nombre = detalle.producto.nombre if detalle.producto else f"Producto #{detalle.id_producto}"
+        builder.izquierda(nombre, fuente="Helvetica-Bold", tamano=8)
+        builder.izquierda(
+            f"  {detalle.cantidad:g} x S/ {detalle.precio_unitario:.2f} = S/ {detalle.subtotal:.2f}"
+        )
+
+    builder.espacio(0.15 * cm)
+    builder.izquierda(f"IGV ({int(IGV_TASA * 100)}%): S/ {igv:.2f}")
+    builder.izquierda(f"Total: S/ {venta.total:.2f}", fuente="Helvetica-Bold", tamano=10)
+
+    _agregar_pie_nota_credito(builder, nota_credito, igv, venta.total)
+    return _renderizar_ticket(builder)
+
+
+def generar_nota_credito_pago(pago, cliente, comprobante_original, nota_credito) -> bytes:
+    """Representación impresa de la Nota de Crédito que anuló la Boleta de
+    un pago de membresía -- mismo detalle que generar_recibo_pago(), pero
+    identificando la Boleta que corrige."""
+    _op_gravada, igv = _desglose_igv(pago.monto)
+
+    builder = _TicketBuilder()
+    _agregar_encabezado_ticket(builder, "Anulación de pago", titulo="NOTA DE CRÉDITO ELECTRÓNICA")
+
+    builder.izquierda(f"N° de comprobante: {nota_credito.serie}-{nota_credito.correlativo:08d}")
+    builder.izquierda(f"Anula la Boleta N°: {comprobante_original.serie}-{comprobante_original.correlativo:08d}")
+    builder.izquierda(f"Motivo: {nota_credito.motivo_descripcion or '-'}")
+    builder.izquierda(f"Cliente: {cliente.nombres} {cliente.apellidos}")
+    builder.izquierda(f"DNI: {cliente.dni or '-'}")
+    builder.izquierda(f"Fecha de pago original: {pago.fecha_pago}")
+    builder.espacio(0.15 * cm)
+    builder.izquierda(f"IGV ({int(IGV_TASA * 100)}%): S/ {igv:.2f}")
+    builder.izquierda(f"Monto: S/ {pago.monto:.2f}", fuente="Helvetica-Bold", tamano=10)
+
+    _agregar_pie_nota_credito(builder, nota_credito, igv, pago.monto)
     return _renderizar_ticket(builder)
 
 

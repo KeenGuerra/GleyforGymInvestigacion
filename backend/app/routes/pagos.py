@@ -11,7 +11,7 @@ from app.database import get_db
 from app import models, schemas, zona_horaria
 from app.security import obtener_usuario_actual, requerir_roles, verificar_propiedad_cliente
 from app.auditoria import registrar as registrar_auditoria
-from app.recibos import generar_recibo_pago
+from app.recibos import generar_recibo_pago, generar_nota_credito_pago
 from app.facturacion_electronica.servicio import declarar_pago, anular_comprobante
 from app.constants import (
     MSG_PAGO_NO_ENCONTRADO,
@@ -300,18 +300,70 @@ def descargar_recibo_pago(
     if not cliente:
         raise HTTPException(status_code=404, detail=MSG_CLIENTE_NO_ENCONTRADO)
 
-    comprobante = db.query(models.ComprobanteElectronico).filter(
-        models.ComprobanteElectronico.id_pago == pago_db.id_pago,
-        models.ComprobanteElectronico.tipo_documento == "BOLETA",
-        models.ComprobanteElectronico.estado == "ACEPTADO",
-    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+    comprobante = _comprobante_boleta_de_pago(db, pago_db.id_pago)
+    nota_credito = _nota_credito_de(db, comprobante) if comprobante else None
 
-    pdf_bytes = generar_recibo_pago(pago_db, cliente, comprobante)
+    pdf_bytes = generar_recibo_pago(pago_db, cliente, comprobante, nota_credito)
 
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=recibo-pago-{pago_db.id_pago}.pdf"},
+    )
+
+
+def _comprobante_boleta_de_pago(db: Session, id_pago: int) -> models.ComprobanteElectronico | None:
+    """Ver app/routes/ventas.py::_comprobante_boleta_de_venta -- mismo
+    criterio, trae la Boleta ACEPTADO o ANULADO, nunca una fila que nunca
+    llegó a ser un documento válido."""
+    return db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_pago == id_pago,
+        models.ComprobanteElectronico.tipo_documento == "BOLETA",
+        models.ComprobanteElectronico.estado.in_(["ACEPTADO", "ANULADO"]),
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+
+
+def _nota_credito_de(db: Session, comprobante: models.ComprobanteElectronico) -> models.ComprobanteElectronico | None:
+    return db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_comprobante_referencia == comprobante.id_comprobante,
+        models.ComprobanteElectronico.tipo_documento == "NOTA_CREDITO",
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+
+
+@router.get(
+    "/{id_pago}/nota-credito",
+    responses={
+        401: {"description": "Token inválido o expirado"},
+        403: {"description": "No puedes descargar la nota de crédito de otro cliente"},
+        404: {"description": "Pago no encontrado, o sin Nota de Crédito aceptada por SUNAT"},
+    },
+)
+def descargar_nota_credito_pago(
+    id_pago: int,
+    db: Annotated[Session, Depends(get_db)],
+    usuario_actual: Annotated[dict, Depends(obtener_usuario_actual)],
+):
+    pago_db = db.query(models.Pago).filter(models.Pago.id_pago == id_pago).first()
+    if not pago_db:
+        raise HTTPException(status_code=404, detail=MSG_PAGO_NO_ENCONTRADO)
+
+    verificar_propiedad_cliente(usuario_actual, pago_db.id_cliente, db, roles_adicionales=("RECEPCIONISTA",))
+
+    comprobante = _comprobante_boleta_de_pago(db, pago_db.id_pago)
+    nota_credito = _nota_credito_de(db, comprobante) if comprobante else None
+    if not comprobante or not nota_credito or nota_credito.estado != "ACEPTADO":
+        raise HTTPException(status_code=404, detail="Este pago no tiene una Nota de Crédito aceptada por SUNAT")
+
+    cliente = db.query(models.Cliente).filter(models.Cliente.id_cliente == pago_db.id_cliente).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail=MSG_CLIENTE_NO_ENCONTRADO)
+
+    pdf_bytes = generar_nota_credito_pago(pago_db, cliente, comprobante, nota_credito)
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=nota-credito-pago-{pago_db.id_pago}.pdf"},
     )
 
 

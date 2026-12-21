@@ -12,6 +12,10 @@ vi.mock("../api/api", () => ({
   },
 }));
 
+vi.mock("../utils/descargarArchivo", () => ({
+  descargarBlob: vi.fn(),
+}));
+
 const mockProductos = [
   { id_producto: 1, nombre: "Proteína Whey", nombre_categoria: "Suplementos", precio_venta: 90, stock_actual: 10 },
   { id_producto: 2, nombre: "Creatina", nombre_categoria: "Suplementos", precio_venta: 50, stock_actual: 0 },
@@ -204,6 +208,42 @@ describe("Tienda Page Component", () => {
     expect(
       screen.queryByText("✔ Pago confirmado. Recógelo en el gimnasio — no hacemos delivery.")
     ).toBeNull();
+  });
+
+  it("lets a logged-in client download their own boleta for a confirmed order", async () => {
+    const { descargarBlob } = await import("../utils/descargarArchivo");
+    localStorage.setItem("token", "fake-token");
+    api.get.mockImplementation((url) => {
+      if (url === "/productos/disponibles") return Promise.resolve({ data: mockProductos });
+      if (url === "/ventas/mis-pedidos") {
+        return Promise.resolve({ data: [{ ...mockPedidos[0], estado: "CONFIRMADA" }] });
+      }
+      if (url === "/ventas/1/boleta") return Promise.resolve({ data: new Blob() });
+      return Promise.resolve({ data: [] });
+    });
+
+    renderTienda();
+    await waitFor(() => expect(screen.getByText("Proteína Whey")).toBeDefined());
+
+    fireEvent.click(screen.getByText("Mis pedidos (1)"));
+    await waitFor(() => expect(screen.getByText("Descargar boleta")).toBeDefined());
+    fireEvent.click(screen.getByText("Descargar boleta"));
+
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith("/ventas/1/boleta", { responseType: "blob" });
+      expect(descargarBlob).toHaveBeenCalledWith(expect.anything(), "boleta-venta-1.pdf");
+    });
+  });
+
+  it("does not show the download-boleta button on a pending order", async () => {
+    localStorage.setItem("token", "fake-token");
+
+    renderTienda();
+    await waitFor(() => expect(screen.getByText("Proteína Whey")).toBeDefined());
+
+    fireEvent.click(screen.getByText("Mis pedidos (1)"));
+    await waitFor(() => expect(screen.getByText("Pagar con Yape")).toBeDefined());
+    expect(screen.queryByText("Descargar boleta")).toBeNull();
   });
 
   it("shows the static Yape QR for a pending order, with no API call -- there is no gateway anymore", async () => {

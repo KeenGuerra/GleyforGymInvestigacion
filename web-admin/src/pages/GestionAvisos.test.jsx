@@ -17,6 +17,15 @@ const mockAvisos = [
   { id_aviso: 1, titulo: "Deyvi", contenido: "Lun-Vie", tipo: "COACHES", estado: "ACTIVO" },
 ];
 
+// Fecha futura calculada en vez de hardcodeada -- una fecha fija se vuelve
+// pasado con el tiempo y el test empieza a fallar solo (ya pasó una vez).
+function fechaFutura(diasDesdeHoy) {
+  const fecha = new Date();
+  fecha.setDate(fecha.getDate() + diasDesdeHoy);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${fecha.getFullYear()}-${pad(fecha.getMonth() + 1)}-${pad(fecha.getDate())}`;
+}
+
 describe("GestionAvisos Page Component", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -32,10 +41,11 @@ describe("GestionAvisos Page Component", () => {
   });
 
   it("shows the event date for EVENTO avisos and a dash for the rest", async () => {
+    const fecha = fechaFutura(10);
     api.get.mockResolvedValue({
       data: [
         ...mockAvisos,
-        { id_aviso: 2, titulo: "Noche de retos", contenido: "Trae a un amigo", tipo: "EVENTO", fecha_evento: "2026-12-15", estado: "ACTIVO" },
+        { id_aviso: 2, titulo: "Noche de retos", contenido: "Trae a un amigo", tipo: "EVENTO", fecha_evento: fecha, estado: "ACTIVO" },
       ],
     });
     render(<GestionAvisos />);
@@ -45,7 +55,7 @@ describe("GestionAvisos Page Component", () => {
     });
 
     const filaEvento = screen.getByText("Noche de retos").closest("tr");
-    expect(within(filaEvento).getByText(new Date("2026-12-15T00:00:00").toLocaleDateString("es-PE"))).toBeDefined();
+    expect(within(filaEvento).getByText(new Date(`${fecha}T00:00:00`).toLocaleDateString("es-PE"))).toBeDefined();
 
     const filaSinFecha = screen.getByText("Deyvi").closest("tr");
     // Dos guiones en esta fila: sin imagen y sin fecha de evento.
@@ -56,7 +66,7 @@ describe("GestionAvisos Page Component", () => {
     api.get.mockResolvedValue({
       data: [
         { id_aviso: 3, titulo: "Evento pasado", contenido: "Ya ocurrió", tipo: "EVENTO", fecha_evento: "2026-01-01", estado: "ACTIVO" },
-        { id_aviso: 4, titulo: "Evento futuro", contenido: "Próximamente", tipo: "EVENTO", fecha_evento: "2026-12-15", estado: "ACTIVO" },
+        { id_aviso: 4, titulo: "Evento futuro", contenido: "Próximamente", tipo: "EVENTO", fecha_evento: fechaFutura(10), estado: "ACTIVO" },
       ],
     });
     render(<GestionAvisos />);

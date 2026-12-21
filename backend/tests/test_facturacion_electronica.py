@@ -378,10 +378,87 @@ def test_anular_comprobante_de_una_boleta_aceptada_emite_nota_de_credito(monkeyp
     assert nota_credito.cdr_zip == b"zip-cdr-nc-de-prueba"
     # La Boleta original no guarda XML/CDR propio de la nota de credito.
     assert boleta.xml_firmado is None or "<CreditNote " not in boleta.xml_firmado
-    # La Boleta original no cambia de estado -- sigue ACEPTADO, la Nota de
-    # Credito es un documento aparte que la referencia.
+    # La Nota de Credito fue ACEPTADO por SUNAT -- la Boleta original queda
+    # marcada ANULADO (bug corregido: antes se quedaba para siempre en
+    # ACEPTADO, y las rutas de descarga seguian generando el PDF con QR
+    # como si la venta anulada siguiera vigente).
+    db.refresh(boleta)
+    assert boleta.estado == "ANULADO"
+    db.close()
+
+
+def test_anular_comprobante_no_marca_la_boleta_si_la_nota_de_credito_es_rechazada(monkeypatch):
+    llave_pem, cert_pem = _generar_certificado_prueba()
+    monkeypatch.setattr("app.config.SUNAT_RUC", "20000000001")
+    monkeypatch.setattr("app.config.SUNAT_CERTIFICADO_PEM", cert_pem.decode("utf-8"))
+    monkeypatch.setattr("app.config.SUNAT_LLAVE_PRIVADA_PEM", llave_pem.decode("utf-8"))
+
+    db = TestingSessionLocal()
+    cliente, producto = _crear_cliente_y_producto(db)
+    venta = models.Venta(id_cliente=cliente.id_cliente, id_usuario=1, total=100, estado="ANULADA")
+    db.add(venta)
+    db.commit()
+    db.add(models.DetalleVenta(id_venta=venta.id_venta, id_producto=producto.id_producto, cantidad=1, precio_unitario=100, subtotal=100))
+    db.commit()
+    db.refresh(venta)
+
+    boleta = models.ComprobanteElectronico(
+        tipo_operacion="VENTA", id_venta=venta.id_venta, tipo_documento="BOLETA",
+        serie="B001", correlativo=10, estado="ACEPTADO", codigo_respuesta_sunat="0",
+    )
+    db.add(boleta)
+    db.commit()
+    db.refresh(boleta)
+
+    respuesta_mock = cliente_soap.RespuestaSunat(False, "2335", "Motivo de la nota no corresponde")
+    with patch("app.facturacion_electronica.servicio.cliente_soap.enviar_nota_credito", return_value=respuesta_mock):
+        nota_credito = anular_comprobante(boleta, db)
+
+    assert nota_credito.estado == "RECHAZADO"
+    # La Boleta sigue ACEPTADO para SUNAT (la correccion no se concreto) --
+    # debe poder reintentarse, lo que exige que la guarda de esta funcion
+    # (estado == "ACEPTADO") siga cumpliéndose.
     db.refresh(boleta)
     assert boleta.estado == "ACEPTADO"
+    db.close()
+
+
+def test_declarar_venta_con_comprobante_existente_reutiliza_la_misma_serie_correlativo(monkeypatch):
+    """Regresión del hueco de reintento: antes, reintentar una Boleta
+    RECHAZADA creaba una fila nueva con un correlativo nuevo, dejando la
+    rechazada huérfana en el historial para siempre."""
+    llave_pem, cert_pem = _generar_certificado_prueba()
+    monkeypatch.setattr("app.config.SUNAT_RUC", "20000000001")
+    monkeypatch.setattr("app.config.SUNAT_CERTIFICADO_PEM", cert_pem.decode("utf-8"))
+    monkeypatch.setattr("app.config.SUNAT_LLAVE_PRIVADA_PEM", llave_pem.decode("utf-8"))
+
+    db = TestingSessionLocal()
+    cliente, producto = _crear_cliente_y_producto(db)
+    venta = models.Venta(id_cliente=cliente.id_cliente, id_usuario=1, total=100, estado="ENTREGADA")
+    db.add(venta)
+    db.commit()
+    db.add(models.DetalleVenta(id_venta=venta.id_venta, id_producto=producto.id_producto, cantidad=1, precio_unitario=100, subtotal=100))
+    db.commit()
+    db.refresh(venta)
+
+    comprobante_rechazado = models.ComprobanteElectronico(
+        tipo_operacion="VENTA", id_venta=venta.id_venta, tipo_documento="BOLETA",
+        serie="B001", correlativo=999, estado="RECHAZADO", codigo_respuesta_sunat="2800",
+    )
+    db.add(comprobante_rechazado)
+    db.commit()
+    db.refresh(comprobante_rechazado)
+
+    total_antes = db.query(models.ComprobanteElectronico).count()
+    respuesta_mock = cliente_soap.RespuestaSunat(True, "0", "La Boleta ha sido aceptada", cdr_zip=b"zip")
+    with patch("app.facturacion_electronica.servicio.cliente_soap.enviar_boleta", return_value=respuesta_mock):
+        resultado = declarar_venta(venta, db, comprobante_existente=comprobante_rechazado)
+
+    assert resultado.id_comprobante == comprobante_rechazado.id_comprobante
+    assert resultado.serie == "B001"
+    assert resultado.correlativo == 999
+    assert resultado.estado == "ACEPTADO"
+    assert db.query(models.ComprobanteElectronico).count() == total_antes
     db.close()
 
 

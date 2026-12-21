@@ -909,6 +909,48 @@ def test_descargar_boleta_venta():
     assert client.get("/ventas/999999/boleta", headers=headers).status_code == 404
 
 
+def test_descargar_boleta_venta_el_cliente_dueno_puede_pero_otro_cliente_no():
+    """Regresión del hueco encontrado en la auditoría: antes, descargar la
+    boleta era exclusivo de ADMIN/ENTRENADOR/RECEPCIONISTA -- el cliente
+    dueño de su propia compra no podía bajarla desde su dashboard."""
+    populate_comercio()
+    headers_admin = get_auth_headers()
+    id_producto = crear_producto_con_categoria(headers_admin, precio_venta=50.0)
+    id_proveedor = crear_proveedor(headers_admin)
+    id_compra = client.post(
+        "/compras/",
+        json={"id_proveedor": id_proveedor, "detalles": [{"id_producto": id_producto, "cantidad": 10, "precio_unitario": 30.0}]},
+        headers=headers_admin,
+    ).json()["id_compra"]
+    client.post(f"/compras/{id_compra}/confirmar", headers=headers_admin)
+
+    db = TestingSessionLocal()
+    db.add(models.Usuario(id_usuario=2, correo="dueno@gleyforgym.com",
+                           password_hash=encriptar_password("x"), rol="CLIENTE", estado="ACTIVO"))
+    db.add(models.Cliente(id_cliente=1, id_usuario=2, dni="87654321", nombres="Ana", apellidos="Lopez", estado="ACTIVO"))
+    db.add(models.Usuario(id_usuario=3, correo="otro@gleyforgym.com",
+                           password_hash=encriptar_password("x"), rol="CLIENTE", estado="ACTIVO"))
+    db.add(models.Cliente(id_cliente=2, id_usuario=3, dni="11223344", nombres="Luis", apellidos="Ramos", estado="ACTIVO"))
+    db.commit()
+    db.close()
+
+    headers_dueno = get_auth_headers(rol="CLIENTE", id_usuario=2)
+    headers_otro = get_auth_headers(rol="CLIENTE", id_usuario=3)
+
+    id_venta = client.post(
+        "/ventas/solicitar",
+        json={"metodo_pago": "YAPE", "detalles": [{"id_producto": id_producto, "cantidad": 1}]},
+        headers=headers_dueno,
+    ).json()["id_venta"]
+    client.post(f"/ventas/{id_venta}/confirmar", headers=headers_admin)
+
+    res_dueno = client.get(f"/ventas/{id_venta}/boleta", headers=headers_dueno)
+    assert res_dueno.status_code == 200
+    assert res_dueno.content[:4] == b"%PDF"
+
+    assert client.get(f"/ventas/{id_venta}/boleta", headers=headers_otro).status_code == 403
+
+
 # ── Reportes operativos adicionales (negocio) ────────────────────────────────
 def test_reporte_productos_mas_vendidos_y_ventas_por_metodo_pago():
     populate_comercio()

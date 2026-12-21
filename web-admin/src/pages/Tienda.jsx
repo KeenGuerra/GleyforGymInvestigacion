@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../api/api";
 import Navbar from "../components/Navbar";
+import { descargarBlob } from "../utils/descargarArchivo";
 
 const CART_KEY = "carrito_tienda";
 
@@ -26,6 +27,15 @@ function Tienda() {
   useEffect(() => {
     localStorage.setItem(CART_KEY, JSON.stringify(carrito));
   }, [carrito]);
+
+  const descargarBoleta = async (id) => {
+    try {
+      const res = await api.get(`/ventas/${id}/boleta`, { responseType: "blob" });
+      descargarBlob(res.data, `boleta-venta-${id}.pdf`);
+    } catch {
+      setError("No se pudo descargar la boleta");
+    }
+  };
 
   const cargar = useCallback(async () => {
     try {
@@ -312,6 +322,11 @@ function Tienda() {
                       <p className="success-message order-status-message">
                         ✔ Entregado. ¡Gracias por tu compra!
                       </p>
+                    )}
+                    {(v.estado === "CONFIRMADA" || v.estado === "ENTREGADA") && (
+                      <button className="btn-secondary order-pay-btn" onClick={() => descargarBoleta(v.id_venta)}>
+                        Descargar boleta
+                      </button>
                     )}
                   </div>
                 ))}

@@ -516,6 +516,52 @@ describe("Ventas Page Component", () => {
     });
   });
 
+  it("downloads the credit note for an anulada sale whose boleta was credited", async () => {
+    const { descargarBlob } = await import("../utils/descargarArchivo");
+    api.get.mockImplementation((url) => {
+      if (url === "/ventas/") return Promise.resolve({ data: [{ ...mockVentaPendiente, estado: "ANULADA" }] });
+      if (url === "/productos/disponibles") return Promise.resolve({ data: mockProductosDisponibles });
+      if (url === "/clientes/") return Promise.resolve({ data: mockClientes });
+      if (url === "/ventas/resumen") return Promise.resolve({ data: mockResumen });
+      if (url === "/ventas/1/comprobante-electronico") {
+        return Promise.resolve({ data: { id_comprobante: 2, tipo_documento: "NOTA_CREDITO", estado: "ACEPTADO" } });
+      }
+      if (url === "/ventas/1/nota-credito") {
+        return Promise.resolve({ data: new Blob() });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<Ventas />);
+
+    await waitFor(() => expect(screen.getByText("Descargar nota de crédito")).toBeDefined());
+    fireEvent.click(screen.getByText("Descargar nota de crédito"));
+
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith("/ventas/1/nota-credito", { responseType: "blob" });
+      expect(descargarBlob).toHaveBeenCalledWith(expect.anything(), "nota-credito-venta-1.pdf");
+    });
+  });
+
+  it("does not show the credit note button for a sale whose boleta is still accepted", async () => {
+    mockApiGet([{ ...mockVentaPendiente, estado: "ENTREGADA" }]);
+    api.get.mockImplementation((url) => {
+      if (url === "/ventas/") return Promise.resolve({ data: [{ ...mockVentaPendiente, estado: "ENTREGADA" }] });
+      if (url === "/productos/disponibles") return Promise.resolve({ data: mockProductosDisponibles });
+      if (url === "/clientes/") return Promise.resolve({ data: mockClientes });
+      if (url === "/ventas/resumen") return Promise.resolve({ data: mockResumen });
+      if (url === "/ventas/1/comprobante-electronico") {
+        return Promise.resolve({ data: { id_comprobante: 1, estado: "ACEPTADO" } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<Ventas />);
+
+    await waitFor(() => expect(screen.getByText("Descargar boleta")).toBeDefined());
+    expect(screen.queryByText("Descargar nota de crédito")).toBeNull();
+  });
+
   it("shows a dash for a sale with no electronic receipt declared yet", async () => {
     mockApiGet([{ ...mockVentaPendiente, estado: "ENTREGADA" }]);
 

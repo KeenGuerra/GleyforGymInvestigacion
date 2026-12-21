@@ -11,9 +11,9 @@ from datetime import datetime, date
 
 from app.database import get_db
 from app import models, schemas, zona_horaria
-from app.security import obtener_usuario_actual, requerir_roles
+from app.security import obtener_usuario_actual, requerir_roles, verificar_propiedad_cliente
 from app.auditoria import registrar as registrar_auditoria
-from app.recibos import generar_boleta_venta
+from app.recibos import generar_boleta_venta, generar_nota_credito_venta
 from app.facturacion_electronica.servicio import declarar_venta, anular_comprobante
 from app.constants import (
     MSG_VENTA_NO_ENCONTRADA, MSG_VENTA_YA_CONFIRMADA,
@@ -327,22 +327,44 @@ def obtener_venta(
     return _venta_con_detalles(db, venta)
 
 
+def _comprobante_boleta_de_venta(db: Session, id_venta: int) -> models.ComprobanteElectronico | None:
+    """La Boleta más reciente de la venta, sin filtrar por estado -- una
+    Boleta `ANULADO` sigue siendo la Boleta real de esta venta (ver
+    recibos._es_boleta_anulada()), a diferencia de una fila `PENDIENTE`/
+    `RECHAZADO`, que nunca llegó a ser un documento válido."""
+    return db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_venta == id_venta,
+        models.ComprobanteElectronico.tipo_documento == "BOLETA",
+        models.ComprobanteElectronico.estado.in_(["ACEPTADO", "ANULADO"]),
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+
+
+def _nota_credito_de(db: Session, comprobante: models.ComprobanteElectronico) -> models.ComprobanteElectronico | None:
+    return db.query(models.ComprobanteElectronico).filter(
+        models.ComprobanteElectronico.id_comprobante_referencia == comprobante.id_comprobante,
+        models.ComprobanteElectronico.tipo_documento == "NOTA_CREDITO",
+    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+
+
 @router.get(
     "/{id_venta}/boleta",
-    dependencies=[Depends(requerir_roles("ADMIN", "ENTRENADOR", "RECEPCIONISTA"))],
     responses={
         401: {"description": "Token inválido o expirado"},
+        403: {"description": "No puedes descargar la boleta de otro cliente"},
         404: {"description": "Venta no encontrada"},
     },
 )
 def descargar_boleta_venta(
     id_venta: int,
     db: Annotated[Session, Depends(get_db)],
+    usuario_actual: Annotated[dict, Depends(obtener_usuario_actual)],
 ):
     venta = db.query(models.Venta).filter(models.Venta.id_venta == id_venta).first()
 
     if not venta:
         raise HTTPException(status_code=404, detail=MSG_VENTA_NO_ENCONTRADA)
+
+    verificar_propiedad_cliente(usuario_actual, venta.id_cliente, db, roles_adicionales=("RECEPCIONISTA",))
 
     cliente = None
     if venta.id_cliente:
@@ -350,18 +372,52 @@ def descargar_boleta_venta(
             models.Cliente.id_cliente == venta.id_cliente
         ).first()
 
-    comprobante = db.query(models.ComprobanteElectronico).filter(
-        models.ComprobanteElectronico.id_venta == venta.id_venta,
-        models.ComprobanteElectronico.tipo_documento == "BOLETA",
-        models.ComprobanteElectronico.estado == "ACEPTADO",
-    ).order_by(models.ComprobanteElectronico.id_comprobante.desc()).first()
+    comprobante = _comprobante_boleta_de_venta(db, venta.id_venta)
+    nota_credito = _nota_credito_de(db, comprobante) if comprobante else None
 
-    pdf_bytes = generar_boleta_venta(venta, cliente, comprobante)
+    pdf_bytes = generar_boleta_venta(venta, cliente, comprobante, nota_credito)
 
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=boleta-venta-{venta.id_venta}.pdf"},
+    )
+
+
+@router.get(
+    "/{id_venta}/nota-credito",
+    responses={
+        401: {"description": "Token inválido o expirado"},
+        403: {"description": "No puedes descargar la nota de crédito de otro cliente"},
+        404: {"description": "Venta no encontrada, o sin Nota de Crédito aceptada por SUNAT"},
+    },
+)
+def descargar_nota_credito_venta(
+    id_venta: int,
+    db: Annotated[Session, Depends(get_db)],
+    usuario_actual: Annotated[dict, Depends(obtener_usuario_actual)],
+):
+    venta = db.query(models.Venta).filter(models.Venta.id_venta == id_venta).first()
+    if not venta:
+        raise HTTPException(status_code=404, detail=MSG_VENTA_NO_ENCONTRADA)
+
+    verificar_propiedad_cliente(usuario_actual, venta.id_cliente, db, roles_adicionales=("RECEPCIONISTA",))
+
+    comprobante = _comprobante_boleta_de_venta(db, venta.id_venta)
+    nota_credito = _nota_credito_de(db, comprobante) if comprobante else None
+    if not comprobante or not nota_credito or nota_credito.estado != "ACEPTADO":
+        raise HTTPException(status_code=404, detail="Esta venta no tiene una Nota de Crédito aceptada por SUNAT")
+
+    cliente = None
+    if venta.id_cliente:
+        cliente = db.query(models.Cliente).filter(models.Cliente.id_cliente == venta.id_cliente).first()
+
+    pdf_bytes = generar_nota_credito_venta(venta, cliente, comprobante, nota_credito)
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=nota-credito-venta-{venta.id_venta}.pdf"},
     )
 
 

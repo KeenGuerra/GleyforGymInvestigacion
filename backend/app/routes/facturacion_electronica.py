@@ -49,14 +49,17 @@ def reintentar_comprobante(id_comprobante: int, db: Annotated[Session, Depends(g
             models.ComprobanteElectronico.id_comprobante == comprobante.id_comprobante_referencia
         ).first()
         nuevo = anular_comprobante(
-            original, db, motivo_codigo=comprobante.motivo_codigo, motivo_descripcion=comprobante.motivo_descripcion
+            original, db,
+            motivo_codigo=comprobante.motivo_codigo,
+            motivo_descripcion=comprobante.motivo_descripcion,
+            nota_credito_existente=comprobante,
         ) if original else None
     elif comprobante.tipo_operacion == "VENTA":
         venta = db.query(models.Venta).filter(models.Venta.id_venta == comprobante.id_venta).first()
-        nuevo = declarar_venta(venta, db)
+        nuevo = declarar_venta(venta, db, comprobante_existente=comprobante)
     else:
         pago = db.query(models.Pago).filter(models.Pago.id_pago == comprobante.id_pago).first()
-        nuevo = declarar_pago(pago, db)
+        nuevo = declarar_pago(pago, db, comprobante_existente=comprobante)
 
     if not nuevo:
         raise HTTPException(
